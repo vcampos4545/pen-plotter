@@ -513,24 +513,28 @@
               <input type="number" id="gen-n-scale" name="noisewaves.scale" min="5" max="2000" step="5" />
               <label for="gen-n-octaves" title="Layers of finer noise on top. 1 is smooth">Detail (octaves)</label>
               <input type="number" id="gen-n-octaves" name="noisewaves.octaves" min="1" max="4" step="1" />
-              <label for="gen-n-rows">Rows</label>
-              <input type="number" id="gen-n-rows" name="noisewaves.rows" min="2" max="400" step="1" />
-              <label for="gen-n-amp" title="Tallest wave, centre to crest, in gaps between rows. Above 0.5 neighbouring rows cross">Max amplitude (× row gap)</label>
-              <input type="number" id="gen-n-amp" name="noisewaves.amplitude" min="0" max="10" step="0.1" />
-              <label for="gen-n-fmin" title="Where a layer is calm">Base frequency (waves/cm)</label>
-              <input type="number" id="gen-n-fmin" name="noisewaves.freqMin" min="0" max="20" step="0.1" />
-              <label for="gen-n-fmax" title="Where a layer is strongest">Max frequency (waves/cm)</label>
-              <input type="number" id="gen-n-fmax" name="noisewaves.freqMax" min="0" max="20" step="0.1" />
-              <label for="gen-n-inv" title="Waves hardest where the noise is low, flat on the high ground. Plot it first">Inverted layer</label>
+              <label for="gen-n-rows" title="Rows in each layer, top to bottom. Hundreds of close rows make the paper read as a tone">Rows</label>
+              <input type="number" id="gen-n-rows" name="noisewaves.rows" min="2" max="1500" step="10" />
+              <label for="gen-n-amp" title="Tallest lift of a row by the noise, centre to crest, in gaps between rows. Bigger makes darker, bolder contours">Relief (× row gap)</label>
+              <input type="number" id="gen-n-amp" name="noisewaves.amplitude" min="0" max="20" step="0.1" />
+              <label for="gen-n-contours" title="Contour bands across the noise range: more draws more, closer rings around each hill">Contours</label>
+              <input type="number" id="gen-n-contours" name="noisewaves.contours" min="0" max="40" step="0.5" />
+              <label for="gen-n-ripple" title="Tallest fine wave on each row, in gaps between rows. 0 leaves the rows smooth">Fine waves (× row gap)</label>
+              <input type="number" id="gen-n-ripple" name="noisewaves.ripple" min="0" max="5" step="0.05" />
+              <label for="gen-n-fmin" title="Fine waves where a layer is calm">Fine waves, calm (waves/cm)</label>
+              <input type="number" id="gen-n-fmin" name="noisewaves.freqMin" min="0" max="30" step="0.5" />
+              <label for="gen-n-fmax" title="Fine waves where a layer is strongest">Fine waves, strong (waves/cm)</label>
+              <input type="number" id="gen-n-fmax" name="noisewaves.freqMax" min="0" max="30" step="0.5" />
+              <label for="gen-n-inv" title="Tallest relief and strongest fine waves where the noise is low. Plot it first">Inverted layer</label>
               <input type="checkbox" id="gen-n-inv" name="noisewaves.inverted" />
               <label for="gen-n-invc">Inverted layer colour</label>
               <input type="color" id="gen-n-invc" name="noisewaves.invertedColor" />
-              <label for="gen-n-ridge" title="Waves only where the noise is high: the ridges the inverted layer leaves flat">Ridges layer</label>
+              <label for="gen-n-ridge" title="Tallest relief and strongest fine waves where the noise is high: it brings out the ridges">Ridges layer</label>
               <input type="checkbox" id="gen-n-ridge" name="noisewaves.ridges" />
               <label for="gen-n-ridgec">Ridges layer colour</label>
               <input type="color" id="gen-n-ridgec" name="noisewaves.ridgesColor" />
-              <label for="gen-n-level" title="Share of the noise range above which the ridges layer is drawn. 0 draws it on every row, full width">Ridge level (0–0.95)</label>
-              <input type="number" id="gen-n-level" name="noisewaves.ridgeLevel" min="0" max="0.95" step="0.05" />
+              <label for="gen-n-shift" title="How far the ridges layer's contours sit from the inverted layer's, in bands. 0 lays them on top, 0.5 halfway between">Ridges shift (0–1)</label>
+              <input type="number" id="gen-n-shift" name="noisewaves.ridgeShift" min="0" max="1" step="0.05" />
             </fieldset>
             <fieldset class="gen-style" data-style="maze" hidden>
               <h3>Maze</h3>
