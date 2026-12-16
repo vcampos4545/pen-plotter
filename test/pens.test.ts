@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { colorName, DEFAULT_PEN, listPens, normalizeColor, penLabel, penOf, strokesForPen } from '../src/pens';
+import { colorLightness, colorName, DEFAULT_PEN, isLightInk, listPens, normalizeColor, penLabel, penOf, strokesForPen } from '../src/pens';
 
 describe('pens', () => {
   it('normalizes hex colours and rejects anything else', () => {
@@ -33,5 +33,14 @@ describe('pens', () => {
     expect(colorName('#000000')).toBe('black');
     expect(colorName('#16a34a')).toBe('green');
     expect(penLabel('#1d4ed8')).toBe('blue #1d4ed8');
+  });
+
+  it('tells light inks, which vanish on white paper, from the rest', () => {
+    expect(colorLightness('#000000')).toBe(0);
+    expect(colorLightness('#ffffff')).toBeCloseTo(1);
+    expect(isLightInk('#ffffff')).toBe(true);
+    expect(isLightInk('#fff8dc')).toBe(true);
+    expect(isLightInk('#eab814')).toBe(false);
+    expect(isLightInk('#1d4ed8')).toBe(false);
   });
 });

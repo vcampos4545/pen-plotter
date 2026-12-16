@@ -3,12 +3,14 @@ import {
   estimatePhoto,
   framePhoto,
   PLANNER_STROKE_LIMIT,
+  previewPaper,
   sanitizePhotoOptions,
   STORAGE_POINT_LIMIT,
   type Frame,
   type PhotoOptions,
   type PhotoResult,
 } from './photo';
+import { colorName } from './pens';
 import type { PhotoReply, PhotoRequest } from './photo-worker';
 import type { Settings } from './settings';
 import { adjustTone, autoTone, luminance } from './tone';
@@ -25,7 +27,8 @@ export interface PhotoHost {
   machine(): Pick<Settings, 'drawFeed' | 'travelFeed' | 'penDwell'>;
   /** The current drawing, shown under the preview. */
   strokes(): Polyline[];
-  insert(lines: Polyline[]): void;
+  /** Adds the lines as one undo step; `colors`, when given, is each line's pen colour. */
+  insert(lines: Polyline[], colors?: string[]): void;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -204,8 +207,20 @@ function regenerate(): void {
     input: { luminance: lum!, width: frame!.gridWidth, height: frame!.gridHeight, place: frame!.place, area: host.area(), options },
   };
   worker.postMessage(request);
-  setStatus(options.style === 'tsp' ? `Stippling and finding a path (up to ${options.tsp.timeLimit} s)…` : 'Generating lines…');
+  const limit = timeLimit();
+  setStatus(
+    limit === undefined
+      ? 'Generating lines…'
+      : `Stippling and finding ${options.style === 'tsp2' ? 'a path per layer' : 'a path'} (up to ${limit} s${options.style === 'tsp2' ? ' in all' : ''})…`,
+  );
   updateInsert();
+}
+
+/** The TSP styles' time limit, seconds; undefined for the other styles. */
+function timeLimit(): number | undefined {
+  if (options.style === 'tsp') return options.tsp.timeLimit;
+  if (options.style === 'tsp2') return options.tsp2.timeLimit;
+  return undefined;
 }
 
 function showResult(ms: number): void {
@@ -214,7 +229,9 @@ function showResult(ms: number): void {
     setStatus(
       options.style === 'outline'
         ? 'No edges found. Lower the edge threshold, smooth less, or drop fewer short lines.'
-        : 'No lines: the photo is blank at these settings. Try more contrast, a lower brightness or Invert.',
+        : options.style === 'tsp2' && !options.tsp2.inverted && !options.tsp2.normal
+          ? 'Both layers are off. Turn on at least one.'
+          : 'No lines: the photo is blank at these settings. Try more contrast, a lower brightness or Invert.',
       true,
     );
     warn.hidden = true;
@@ -223,7 +240,9 @@ function showResult(ms: number): void {
   const e = estimatePhoto(result.lines, host.machine());
   const notes: string[] = [];
   if (result.dropped > 0) notes.push(`${result.dropped.toLocaleString()} edges under ${options.outline.minLength} mm dropped.`);
-  if (result.timedOut) notes.push(`Path optimization stopped at the ${options.tsp.timeLimit} s limit; a longer limit gives a shorter path.`);
+  if (result.timedOut) notes.push(`Path optimization stopped at the ${timeLimit()} s limit; a longer limit gives a shorter path.`);
+  const inks = [...new Set(result.colors ?? [])];
+  if (inks.length > 1) notes.push(`One path per ink: plot ${inks.map(colorName).join(', then ')}, one pen at a time with the Pen menu.`);
   setStatus(
     `${e.lines.toLocaleString()} line${e.lines === 1 ? '' : 's'} · ${e.points.toLocaleString()} points\n` +
       `Pen-down ${mm(e.drawLength)} · pen-up about ${mm(e.travel)}\n` +
@@ -252,8 +271,10 @@ function renderPreview(): void {
     paperHeight: p.height,
     margin: p.margin,
     origin: p.origin,
+    paperColor: previewPaper(options),
     strokes: host.strokes(),
     previewStrokes: busy ? undefined : result?.lines,
+    previewColors: busy ? undefined : result?.colors,
   });
 }
 
@@ -303,6 +324,8 @@ function wire(): void {
     save();
     showToneValues();
     if (styleChanged) fillForm();
+    // The paper colour only changes the preview.
+    renderPreview();
     // Tone shows at once on the thumbnail; lines follow after a pause.
     if (ensureFrame()) renderThumb();
     clearTimeout(regenTimer);
@@ -348,7 +371,7 @@ function wire(): void {
 
   $('photo-insert').addEventListener('click', () => {
     if (busy || !result || result.lines.length === 0) return;
-    host.insert(result.lines);
+    host.insert(result.lines, result.colors);
     dialog.close();
   });
   $('photo-cancel').addEventListener('click', () => dialog.close());

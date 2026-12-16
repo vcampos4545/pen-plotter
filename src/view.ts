@@ -1,5 +1,5 @@
 import type { Point, Polyline } from './geometry';
-import { DEFAULT_PEN } from './pens';
+import { DEFAULT_PEN, isLightInk } from './pens';
 
 // Canvas rendering. The sheet is drawn at a fixed aspect ratio, scaled to fit
 // the stage. All inputs are paper mm; this class owns the mm <-> pixel mapping.
@@ -8,6 +8,8 @@ export interface Scene {
   paperWidth: number;
   paperHeight: number;
   margin: number;
+  /** Sheet colour; white when unset. */
+  paperColor?: string;
   /** Paper-space position of machine X0 Y0. */
   origin: Point;
   strokes: Polyline[];
@@ -105,7 +107,7 @@ export class CanvasView {
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.25)';
     ctx.shadowBlur = 12;
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = scene.paperColor ?? '#fff';
     ctx.fillRect(px0, py0, pw, ph);
     ctx.restore();
     ctx.strokeStyle = '#555';
@@ -131,23 +133,30 @@ export class CanvasView {
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('X0 Y0', ox + 6, oy + (scene.origin.y > scene.paperHeight / 2 ? -6 : 14));
 
-    // Strokes.
+    // Strokes. White ink on a light sheet gets a grey outline so it stays visible.
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(1.25, PEN_WIDTH_MM * s);
+    const width = Math.max(1.25, PEN_WIDTH_MM * s);
+    const lightSheet = isLightInk(scene.paperColor ?? '#ffffff');
+    const ink = (st: Polyline, color: string) => {
+      this.path(st);
+      if (lightSheet && isLightInk(color)) {
+        ctx.strokeStyle = '#8a919c';
+        ctx.lineWidth = width + 1.5;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
     scene.strokes.forEach((st, i) => {
       const color = scene.strokeColors?.[i];
-      ctx.strokeStyle = color ?? '#111';
       ctx.globalAlpha = scene.activePen !== undefined && (color ?? DEFAULT_PEN) !== scene.activePen ? 0.18 : 1;
-      this.path(st);
-      ctx.stroke();
+      ink(st, color ?? '#111');
     });
     ctx.globalAlpha = 1;
-    (scene.previewStrokes ?? []).forEach((st, i) => {
-      ctx.strokeStyle = scene.previewColors?.[i] ?? '#2563eb';
-      this.path(st);
-      ctx.stroke();
-    });
+    (scene.previewStrokes ?? []).forEach((st, i) => ink(st, scene.previewColors?.[i] ?? '#2563eb'));
+    ctx.lineWidth = width;
     ctx.strokeStyle = '#2563eb';
     if (scene.preview) {
       this.path(scene.preview);

@@ -74,5 +74,15 @@ export function colorName(hex: string): string {
   return best;
 }
 
+/** Relative lightness 0..1 of a colour (Rec. 709 weights, no gamma). */
+export function colorLightness(hex: string): number {
+  const c = normalizeColor(hex) ?? DEFAULT_PEN;
+  const v = (k: number) => parseInt(c.slice(k, k + 2), 16) / 255;
+  return 0.2126 * v(1) + 0.7152 * v(3) + 0.0722 * v(5);
+}
+
+/** Inks this light barely show on white paper (white, cream, pale yellow). */
+export const isLightInk = (hex: string): boolean => colorLightness(hex) > 0.75;
+
 /** "blue #1d4ed8", for menus, file names and G-code comments. */
 export const penLabel = (hex: string): string => `${colorName(hex)} ${hex}`;
