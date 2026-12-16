@@ -3,14 +3,16 @@ import { harmonograph, spirograph, spirographLoops, type HarmonographOptions, ty
 import { flowField, type FlowOptions } from './flowfield';
 import { clampPoint, type Polyline, type Rect } from './geometry';
 import { generateMaze, mazeLayout, mazeSolution, mazeWalls } from './maze';
+import { noiseWaves, type NoiseWavesOptions } from './noisewaves';
+import { normalizeColor } from './pens';
 import { dedupe, simplifyRDP } from './simplify';
 import { orderLines } from './stipple';
 
-// Math art: spirographs, harmonographs, strange attractors, flow fields and
-// mazes, as pen strokes in paper mm inside the drawable area.
+// Math art: spirographs, harmonographs, strange attractors, flow fields,
+// noise waves and mazes, as pen strokes in paper mm inside the drawable area.
 
-export type GenStyle = 'spirograph' | 'harmonograph' | 'lorenz' | 'clifford' | 'dejong' | 'flow' | 'maze';
-export const GEN_STYLES: GenStyle[] = ['spirograph', 'harmonograph', 'lorenz', 'clifford', 'dejong', 'flow', 'maze'];
+export type GenStyle = 'spirograph' | 'harmonograph' | 'lorenz' | 'clifford' | 'dejong' | 'flow' | 'noisewaves' | 'maze';
+export const GEN_STYLES: GenStyle[] = ['spirograph', 'harmonograph', 'lorenz', 'clifford', 'dejong', 'flow', 'noisewaves', 'maze'];
 
 export interface MazeOptions {
   seed: number;
@@ -30,6 +32,7 @@ export interface GenerateOptions {
   clifford: MapOptions;
   dejong: MapOptions;
   flow: FlowOptions;
+  noisewaves: NoiseWavesOptions;
   maze: MazeOptions;
 }
 
@@ -42,6 +45,20 @@ export const DEFAULT_GENERATE_OPTIONS: GenerateOptions = {
   clifford: { a: -1.4, b: 1.6, c: 1.0, d: 0.7, density: 30 },
   dejong: { a: 1.4, b: -2.3, c: 2.4, d: -2.1, density: 30 },
   flow: { seed: 1, scale: 120, curl: 1, spacing: 4, step: 0.5, maxLength: 400, minLength: 8 },
+  noisewaves: {
+    seed: 1,
+    scale: 120,
+    octaves: 2,
+    rows: 70,
+    amplitude: 0.9,
+    freqMin: 0.3,
+    freqMax: 2.5,
+    inverted: true,
+    invertedColor: '#1d4ed8',
+    ridges: true,
+    ridgesColor: '#dc2626',
+    ridgeLevel: 0.5,
+  },
   maze: { seed: 1, cell: 8, solution: false },
 };
 
@@ -67,6 +84,7 @@ export function sanitizeGenerateOptions(raw: unknown): GenerateOptions {
   const lz = part('lorenz');
   const fl = part('flow');
   const mz = part('maze');
+  const nw = part('noisewaves');
   const ring = int(sp.ring, d.spirograph.ring, 3, 400);
   const outside = bool(sp.outside, d.spirograph.outside);
   const map = (m: Record<string, unknown>, def: MapOptions): MapOptions => ({
@@ -115,6 +133,20 @@ export function sanitizeGenerateOptions(raw: unknown): GenerateOptions {
       step: flowStep,
       maxLength: num(fl.maxLength, d.flow.maxLength, 1, 10_000),
       minLength: num(fl.minLength, d.flow.minLength, 0, 1000),
+    },
+    noisewaves: {
+      seed: int(nw.seed, d.noisewaves.seed, 0, MAX_SEED),
+      scale: num(nw.scale, d.noisewaves.scale, 5, 2000),
+      octaves: int(nw.octaves, d.noisewaves.octaves, 1, 4),
+      rows: int(nw.rows, d.noisewaves.rows, 2, 400),
+      amplitude: num(nw.amplitude, d.noisewaves.amplitude, 0, 10),
+      freqMin: num(nw.freqMin, d.noisewaves.freqMin, 0, 20),
+      freqMax: num(nw.freqMax, d.noisewaves.freqMax, 0, 20),
+      inverted: bool(nw.inverted, d.noisewaves.inverted),
+      invertedColor: normalizeColor(nw.invertedColor) ?? d.noisewaves.invertedColor,
+      ridges: bool(nw.ridges, d.noisewaves.ridges),
+      ridgesColor: normalizeColor(nw.ridgesColor) ?? d.noisewaves.ridgesColor,
+      ridgeLevel: num(nw.ridgeLevel, d.noisewaves.ridgeLevel, 0, 0.95),
     },
     maze: {
       seed: int(mz.seed, d.maze.seed, 0, MAX_SEED),
@@ -171,6 +203,8 @@ export function finish(lines: Polyline[], area: Rect): Polyline[] {
 
 export interface GenerateResult {
   lines: Polyline[];
+  /** Pen colour of each line, when the style draws in more than one. Same length as `lines`. */
+  colors?: string[];
   /** Things worth telling the user about this result, e.g. a cap that was hit. */
   notes: string[];
 }
@@ -203,6 +237,24 @@ export function buildGenerate(area: Rect, o: GenerateOptions): GenerateResult {
     case 'flow':
       lines = orderLines(flowField(box, o.flow), { x: box.minX, y: box.minY });
       break;
+    case 'noisewaves': {
+      const nw = o.noisewaves;
+      if (!nw.inverted && !nw.ridges) {
+        notes.push('Both layers are off. Turn on at least one.');
+        return { lines: [], notes };
+      }
+      const waves = noiseWaves(box, nw);
+      const inverted = finish(waves.inverted, area);
+      const ridges = finish(waves.ridges, area);
+      const lines = [...inverted, ...ridges];
+      const colors = [...inverted.map(() => nw.invertedColor), ...ridges.map(() => nw.ridgesColor)];
+      notes.push(`Row gap ${waves.gap.toFixed(2)} mm.`);
+      if (nw.inverted && nw.ridges) {
+        notes.push(`Inverted layer: ${inverted.length} lines. Ridges layer: ${ridges.length} lines. Plot them with one pen each.`);
+        if (ridges.length === 0) notes.push('No ridges above this level. Lower the ridge level.');
+      }
+      return { lines, colors, notes };
+    }
     case 'maze': {
       const layout = mazeLayout(box, o.maze.cell);
       if (layout.cols < 2 || layout.rows < 2) {
@@ -261,6 +313,9 @@ export function randomizeOptions(o: GenerateOptions, rand: () => number): Genera
       break;
     case 'flow':
       next.flow = { ...o.flow, seed: whole(0, MAX_SEED) };
+      break;
+    case 'noisewaves':
+      next.noisewaves = { ...o.noisewaves, seed: whole(0, MAX_SEED) };
       break;
     case 'maze':
       next.maze = { ...o.maze, seed: whole(0, MAX_SEED) };

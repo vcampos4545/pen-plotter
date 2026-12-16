@@ -249,6 +249,31 @@ button:disabled {
   margin-top: 6px;
 }
 
+.pen-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.pen-row[hidden] {
+  display: none;
+}
+
+.pen-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.pen-swatch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
+
 .hint {
   margin: 6px 0;
   font-size: 13px;

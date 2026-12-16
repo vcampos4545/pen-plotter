@@ -1,4 +1,5 @@
 import type { Point, Polyline } from './geometry';
+import { DEFAULT_PEN } from './pens';
 
 // Canvas rendering. The sheet is drawn at a fixed aspect ratio, scaled to fit
 // the stage. All inputs are paper mm; this class owns the mm <-> pixel mapping.
@@ -10,10 +11,16 @@ export interface Scene {
   /** Paper-space position of machine X0 Y0. */
   origin: Point;
   strokes: Polyline[];
+  /** Pen colour of each stroke, in the same order; undefined draws it in the default ink. */
+  strokeColors?: Array<string | undefined>;
+  /** When set, strokes of other pens are drawn faint (the pen about to be plotted). */
+  activePen?: string;
   /** Shape or stroke being drawn right now. */
   preview?: Polyline;
   /** Strokes about to be added (e.g. generated contours), drawn like the preview. */
   previewStrokes?: Polyline[];
+  /** Colour of each preview stroke; undefined draws it in the preview blue. */
+  previewColors?: Array<string | undefined>;
   /** Pen-up moves, each a 2-point segment, in drawing order. */
   travel?: Polyline[];
   /** Eraser cursor, in mm. */
@@ -127,17 +134,21 @@ export class CanvasView {
     // Strokes.
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#111';
     ctx.lineWidth = Math.max(1.25, PEN_WIDTH_MM * s);
-    for (const st of scene.strokes) {
+    scene.strokes.forEach((st, i) => {
+      const color = scene.strokeColors?.[i];
+      ctx.strokeStyle = color ?? '#111';
+      ctx.globalAlpha = scene.activePen !== undefined && (color ?? DEFAULT_PEN) !== scene.activePen ? 0.18 : 1;
       this.path(st);
       ctx.stroke();
-    }
+    });
+    ctx.globalAlpha = 1;
+    (scene.previewStrokes ?? []).forEach((st, i) => {
+      ctx.strokeStyle = scene.previewColors?.[i] ?? '#2563eb';
+      this.path(st);
+      ctx.stroke();
+    });
     ctx.strokeStyle = '#2563eb';
-    for (const st of scene.previewStrokes ?? []) {
-      this.path(st);
-      ctx.stroke();
-    }
     if (scene.preview) {
       this.path(scene.preview);
       ctx.stroke();

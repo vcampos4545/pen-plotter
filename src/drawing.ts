@@ -1,4 +1,5 @@
 import type { Point } from './geometry';
+import { normalizeColor } from './pens';
 
 // The drawing document: a list of immutable strokes in paper mm (origin at the
 // top-left of the sheet, Y down), with snapshot undo/redo.
@@ -9,6 +10,8 @@ export interface Stroke {
   id: string;
   kind: StrokeKind;
   points: Point[];
+  /** Pen colour, #rrggbb. Absent means the default (black) pen. */
+  color?: string;
 }
 
 const KINDS: StrokeKind[] = ['freehand', 'line', 'rect', 'ellipse'];
@@ -111,7 +114,8 @@ export interface DrawingFile {
   /** Paper size the drawing was made on, mm. */
   width: number;
   height: number;
-  strokes: Array<{ kind: StrokeKind; points: Array<[number, number]> }>;
+  /** `color` is only written for strokes that have one; older files have none. */
+  strokes: Array<{ kind: StrokeKind; points: Array<[number, number]>; color?: string }>;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -122,7 +126,11 @@ export function toJSON(strokes: readonly Stroke[], width: number, height: number
     version: 1,
     width,
     height,
-    strokes: strokes.map((s) => ({ kind: s.kind, points: s.points.map((p) => [round3(p.x), round3(p.y)]) })),
+    strokes: strokes.map((s) => ({
+      kind: s.kind,
+      points: s.points.map((p) => [round3(p.x), round3(p.y)] as [number, number]),
+      ...(s.color ? { color: s.color } : {}),
+    })),
   };
 }
 
@@ -139,7 +147,8 @@ export function fromJSON(data: unknown): Stroke[] {
       if (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) points.push({ x: +p[0], y: +p[1] });
     }
     if (points.length === 0) continue;
-    out.push({ id: newId(), kind: KINDS.includes(s.kind as StrokeKind) ? (s.kind as StrokeKind) : 'freehand', points });
+    const color = normalizeColor(s.color);
+    out.push({ id: newId(), kind: KINDS.includes(s.kind as StrokeKind) ? (s.kind as StrokeKind) : 'freehand', points, ...(color ? { color } : {}) });
   }
   return out;
 }
@@ -151,7 +160,8 @@ export function toSVG(strokes: readonly Stroke[], width: number, height: number,
   const body = strokes
     .map((s) => {
       const pts = s.points.map((p) => `${round3(p.x)},${round3(p.y)}`).join(' ');
-      return `  <polyline data-kind="${s.kind}" points="${pts}"/>`;
+      const color = s.color ? ` stroke="${s.color}"` : '';
+      return `  <polyline data-kind="${s.kind}"${color} points="${pts}"/>`;
     })
     .join('\n');
   return [
@@ -270,9 +280,9 @@ export function fromSVG(svg: string): Stroke[] {
   const map = (p: Point): Point => ({ x: (p.x - offX) * scaleX, y: (p.y - offY) * scaleY });
 
   const out: Stroke[] = [];
-  const push = (points: Point[], kind: StrokeKind) => {
+  const push = (points: Point[], kind: StrokeKind, color: string | undefined) => {
     const valid = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-    if (valid.length > 0) out.push({ id: newId(), kind, points: valid.map(map) });
+    if (valid.length > 0) out.push({ id: newId(), kind, points: valid.map(map), ...(color ? { color } : {}) });
   };
   const toPoints = (nums: number[]) => {
     const pts: Point[] = [];
@@ -285,15 +295,17 @@ export function fromSVG(svg: string): Stroke[] {
     const name = m[1].toLowerCase();
     const kindAttr = attr(tag, 'data-kind') as StrokeKind | undefined;
     const kind: StrokeKind = kindAttr && KINDS.includes(kindAttr) ? kindAttr : name === 'line' ? 'line' : 'freehand';
+    // Only a hex colour on the element itself is kept, which covers what toSVG writes.
+    const color = normalizeColor(attr(tag, 'stroke'));
     if (name === 'polyline' || name === 'polygon') {
       const pts = toPoints(numbers(attr(tag, 'points') ?? ''));
       if (name === 'polygon' && pts.length > 1) pts.push({ ...pts[0] });
-      push(pts, kind);
+      push(pts, kind, color);
     } else if (name === 'line') {
       const n = (k: string) => Number(attr(tag, k) ?? 0);
-      push([{ x: n('x1'), y: n('y1') }, { x: n('x2'), y: n('y2') }], kind);
+      push([{ x: n('x1'), y: n('y1') }, { x: n('x2'), y: n('y2') }], kind, color);
     } else {
-      for (const pts of parsePathData(attr(tag, 'd') ?? '')) push(pts, kind);
+      for (const pts of parsePathData(attr(tag, 'd') ?? '')) push(pts, kind, color);
     }
   }
   return out;

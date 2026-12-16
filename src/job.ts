@@ -1,5 +1,6 @@
 import { drawableRect, type Polyline } from './geometry';
 import { checkBounds, estimateSeconds, generateGcode, toMachine, type BoundsReport } from './gcode';
+import { penLabel, strokesForPen } from './pens';
 import { planStrokes, type PlanResult } from './planner';
 import type { Settings } from './settings';
 import { dedupe, simplifyRDP } from './simplify';
@@ -23,9 +24,13 @@ export function flattenStrokes(strokes: Stroke[], simplifyTolerance: number): Po
     .filter((p) => p.length > 0);
 }
 
-/** flatten -> simplify -> to machine space -> bounds check -> optimize -> G-code. */
-export function buildJob(strokes: Stroke[], s: Settings): Job {
-  const machine = flattenStrokes(strokes, s.simplifyTolerance).map((pl) => pl.map((p) => toMachine(p, s)));
+/**
+ * flatten -> simplify -> to machine space -> bounds check -> optimize -> G-code.
+ * With `pen` (a colour), only that pen's strokes are planned, for plotting a
+ * multi-colour drawing one pen at a time from the same origin.
+ */
+export function buildJob(strokes: Stroke[], s: Settings, pen?: string): Job {
+  const machine = flattenStrokes(strokesForPen(strokes, pen), s.simplifyTolerance).map((pl) => pl.map((p) => toMachine(p, s)));
   // The margin is the same on every side, so the drawable rect is identical in
   // paper and machine space.
   const area = drawableRect(s.paperWidth, s.paperHeight, s.margin);
@@ -43,6 +48,7 @@ export function buildJob(strokes: Stroke[], s: Settings): Job {
           bounds: area,
           header: [
             `pen plotter job: ${plan.strokes.length} strokes, ${pointCount} points`,
+            ...(pen === undefined ? [] : [`pen: ${penLabel(pen)}`]),
             `draw ${plan.drawLength.toFixed(0)} mm, pen-up travel ${plan.travelAfter.toFixed(0)} mm`,
           ],
         })

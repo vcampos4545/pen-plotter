@@ -18,7 +18,8 @@ export interface GenerateHost {
   machine(): Pick<Settings, 'drawFeed' | 'travelFeed' | 'penDwell'>;
   /** The current drawing, shown under the preview. */
   strokes(): Polyline[];
-  insert(lines: Polyline[]): void;
+  /** Adds the lines as one undo step; `colors`, when given, is each line's pen colour. */
+  insert(lines: Polyline[], colors?: string[]): void;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -152,6 +153,7 @@ function renderPreview(): void {
     origin: p.origin,
     strokes: host.strokes(),
     previewStrokes: busy ? undefined : result?.lines,
+    previewColors: busy ? undefined : result?.colors,
   });
 }
 
@@ -237,7 +239,7 @@ function wire(): void {
   });
   $('gen-insert').addEventListener('click', () => {
     if (busy || !result || result.lines.length === 0) return;
-    host.insert(result.lines);
+    host.insert(result.lines, result.colors);
     dialog.close();
   });
   $('gen-cancel').addEventListener('click', () => dialog.close());

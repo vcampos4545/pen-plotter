@@ -4,6 +4,7 @@ import { clampPoint, dist, distToPolyline, drawableRect, type Point, type Polyli
 import { fmt, fromMachine } from './gcode';
 import { buildJob, type Job } from './job';
 import { describeOrigin, OriginSetter, type OriginProgress } from './origin';
+import { colorName, listPens, normalizeColor, penLabel } from './pens';
 import { workPosition, type Axes, type StatusReport } from './protocol';
 import {
   DEFAULT_SETTINGS,
@@ -40,6 +41,10 @@ let lastWco: Axes | undefined;
 let headPos: Point | undefined;
 
 const AUTOCONNECT_KEY = 'penplotter.autoconnect';
+
+/** Pen picked in the menu next to Send: a colour, ALL_PENS, or '' for the first pen. */
+let penChoice = '';
+const ALL_PENS = 'all';
 
 // ---- drawing interaction ------------------------------------------------
 
@@ -186,14 +191,16 @@ function travelSegments(j: Job): Polyline[] {
 }
 
 function render(): void {
-  const strokes = drawing.strokes.filter((s) => !erasing.has(s.id)).map((s) => s.points);
+  const shown = drawing.strokes.filter((s) => !erasing.has(s.id));
   const showTravel = $<HTMLInputElement>('show-travel').checked && job && jobKey === currentJobKey();
   view.render({
     paperWidth: settings.paperWidth,
     paperHeight: settings.paperHeight,
     margin: settings.margin,
     origin: fromMachine({ x: 0, y: 0 }, settings),
-    strokes,
+    strokes: shown.map((s) => s.points),
+    strokeColors: shown.map((s) => s.color),
+    activePen: plotPen(),
     preview: gesture && tool !== 'eraser' ? shapeFor(tool, gesture) : undefined,
     travel: showTravel ? travelSegments(job!) : undefined,
     eraser: tool === 'eraser' && eraserAt ? { at: eraserAt, radius: eraserRadius() } : undefined,
@@ -207,15 +214,53 @@ function resize(): void {
 }
 new ResizeObserver(resize).observe(canvas);
 
+// ---- pens ---------------------------------------------------------------
+
+/**
+ * The pen that Send and Download plot. Undefined (every stroke) when the
+ * drawing uses one pen, or when "All colours" is picked.
+ */
+function plotPen(): string | undefined {
+  const pens = listPens(drawing.strokes);
+  if (pens.length <= 1 || penChoice === ALL_PENS) return undefined;
+  return pens.some((p) => p.color === penChoice) ? penChoice : pens[0].color;
+}
+
+let pensKey = '';
+/** The pen menu next to Send, shown only for drawings in more than one colour. */
+function renderPens(): void {
+  const pens = listPens(drawing.strokes);
+  $('pen-row').hidden = pens.length <= 1;
+  const select = $<HTMLSelectElement>('pen-select');
+  const key = pens.map((p) => `${p.color}:${p.strokes}`).join(',');
+  if (key !== pensKey) {
+    pensKey = key;
+    select.innerHTML = '';
+    for (const p of pens) select.add(new Option(`${penLabel(p.color)} (${p.strokes} stroke${p.strokes === 1 ? '' : 's'})`, p.color));
+    select.add(new Option('All colours, one pen', ALL_PENS));
+  }
+  const pen = plotPen();
+  select.value = pen ?? ALL_PENS;
+  $('pen-swatch').style.background = pen ?? `conic-gradient(${pens.map((p) => p.color).join(', ')})`;
+}
+
+$<HTMLSelectElement>('pen-select').addEventListener('change', (e) => {
+  penChoice = (e.target as HTMLSelectElement).value;
+  renderPens();
+  currentJob();
+  render();
+  updateControls();
+});
+
 // ---- planning -----------------------------------------------------------
 
-const currentJobKey = () => `${drawing.revision}|${JSON.stringify(settings)}`;
+const currentJobKey = () => `${drawing.revision}|${plotPen() ?? ''}|${JSON.stringify(settings)}`;
 
-/** Plan + G-code for the drawing as it is now; cached until it or the settings change. */
+/** Plan + G-code for the drawing (or the picked pen) as it is now; cached until it or the settings change. */
 function currentJob(): Job {
   const key = currentJobKey();
   if (!job || jobKey !== key) {
-    job = buildJob([...drawing.strokes], settings);
+    job = buildJob([...drawing.strokes], settings, plotPen());
     jobKey = key;
     renderStats();
   }
@@ -273,6 +318,7 @@ function renderStats(): void {
 
 drawing.onChange(() => {
   saveDrawing(drawing.strokes, settings.paperWidth, settings.paperHeight);
+  renderPens();
   updateControls();
   schedulePlan();
   render();
@@ -507,7 +553,8 @@ $('send-btn').addEventListener('click', () => {
     alert('The machine is in Alarm. Press Unlock ($X) first.');
     return;
   }
-  logLine(`sending job: ${j.gcode.length} lines`, 'info');
+  const pen = plotPen();
+  logLine(`sending job: ${j.gcode.length} lines${pen ? `, ${penLabel(pen)} pen` : ''}`, 'info');
   streamer = new Streamer(
     j.gcode,
     { sendLine: (l) => conn.sendLine(l), sendRealtime: (c) => conn.sendRealtime(c) },
@@ -536,7 +583,9 @@ $('download-btn').addEventListener('click', () => {
     alert('Some strokes are outside the drawable area. Fix them before exporting G-code.');
     return;
   }
-  download('drawing.gcode', `${j.gcode.join('\n')}\n`, 'text/plain');
+  const pen = plotPen();
+  const name = pen ? `drawing-${colorName(pen)}-${pen.slice(1)}.gcode` : 'drawing.gcode';
+  download(name, `${j.gcode.join('\n')}\n`, 'text/plain');
 });
 
 function updateControls(): void {
@@ -557,7 +606,9 @@ function updateControls(): void {
         ? 'Draw something first.'
         : outOfBounds
           ? 'The drawing is out of bounds.'
-          : `Ready to send to ${settings.host}.`;
+          : plotPen()
+            ? `Ready to send the ${colorName(plotPen()!)} strokes to ${settings.host}. Swap the pen between colours and keep the origin.`
+            : `Ready to send to ${settings.host}.`;
   $<HTMLButtonElement>('pause-btn').disabled = !(st === 'running' || st === 'draining');
   $<HTMLButtonElement>('resume-btn').disabled = !(st === 'paused' || (st === 'interrupted' && streamer?.canResume));
   $<HTMLButtonElement>('stop-btn').disabled = !active || st === 'stopping';
@@ -626,7 +677,13 @@ const sheetHost = {
   }),
   machine: () => settings,
   strokes: () => drawing.strokes.map((s) => s.points),
-  insert: (lines: Polyline[]) => drawing.addMany(lines.map((points) => ({ id: newId(), kind: 'freehand', points }))),
+  insert: (lines: Polyline[], colors?: string[]) =>
+    drawing.addMany(
+      lines.map((points, i) => {
+        const color = normalizeColor(colors?.[i]);
+        return { id: newId(), kind: 'freehand', points, ...(color ? { color } : {}) };
+      }),
+    ),
 };
 
 $('topo-btn').addEventListener('click', async () => {
@@ -822,6 +879,7 @@ $<HTMLInputElement>('show-travel').addEventListener('change', () => {
 
 buildSettingsForm();
 fillSettingsForm();
+renderPens();
 setTool('freehand');
 resize();
 currentJob();

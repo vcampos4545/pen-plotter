@@ -42,7 +42,7 @@
           <button type="button" id="topo-btn" title="Contour lines or ridgelines from a box on the world map">⛰<span>Topo</span></button>
           <button type="button" id="photo-btn" title="Turn a photo into lines">◐<span>Photo</span></button>
           <button type="button" id="streets-btn" title="Roads, rivers and coastlines from OpenStreetMap">▦<span>Streets</span></button>
-          <button type="button" id="gen-btn" title="Spirographs, harmonographs, strange attractors, flow fields and mazes">∿<span>Generate</span></button>
+          <button type="button" id="gen-btn" title="Spirographs, harmonographs, strange attractors, flow fields, noise waves and mazes">∿<span>Generate</span></button>
           <button type="button" id="text-btn" title="Lettering in single-stroke or outline fonts, filled, bent and shadowed">Aa<span>Text</span></button>
         </div>
       </nav>
@@ -54,6 +54,11 @@
 
       <aside class="side">
         <section class="panel">
+          <div id="pen-row" class="pen-row" hidden>
+            <label for="pen-select">Pen</label>
+            <span id="pen-swatch" class="pen-swatch" aria-hidden="true"></span>
+            <select id="pen-select" title="The plotter holds one pen: plot one colour, swap the pen, then pick the next colour"></select>
+          </div>
           <button type="button" id="send-btn" class="send" disabled>Send to Plotter</button>
           <p id="send-hint" class="hint">Connect to the plotter to send.</p>
           <button type="button" id="download-btn">Download G-code</button>
@@ -366,6 +371,7 @@
               </optgroup>
               <optgroup label="Fields">
                 <option value="flow">Flow field</option>
+                <option value="noisewaves">Noise waves (two colours)</option>
                 <option value="maze">Maze</option>
               </optgroup>
             </select>
@@ -463,6 +469,33 @@
               <input type="number" id="gen-f-max" name="flow.maxLength" min="1" max="10000" step="10" />
               <label for="gen-f-min">Drop lines shorter than (mm)</label>
               <input type="number" id="gen-f-min" name="flow.minLength" min="0" max="1000" step="1" />
+            </fieldset>
+            <fieldset class="gen-style" data-style="noisewaves" hidden>
+              <h3>Noise waves</h3>
+              <label for="gen-n-seed">Seed</label>
+              <input type="number" id="gen-n-seed" name="noisewaves.seed" min="0" max="999999" step="1" />
+              <label for="gen-n-scale" title="Size of the hills and hollows in the noise">Noise size (mm)</label>
+              <input type="number" id="gen-n-scale" name="noisewaves.scale" min="5" max="2000" step="5" />
+              <label for="gen-n-octaves" title="Layers of finer noise on top. 1 is smooth">Detail (octaves)</label>
+              <input type="number" id="gen-n-octaves" name="noisewaves.octaves" min="1" max="4" step="1" />
+              <label for="gen-n-rows">Rows</label>
+              <input type="number" id="gen-n-rows" name="noisewaves.rows" min="2" max="400" step="1" />
+              <label for="gen-n-amp" title="Tallest wave, centre to crest, in gaps between rows. Above 0.5 neighbouring rows cross">Max amplitude (× row gap)</label>
+              <input type="number" id="gen-n-amp" name="noisewaves.amplitude" min="0" max="10" step="0.1" />
+              <label for="gen-n-fmin" title="Where a layer is calm">Base frequency (waves/cm)</label>
+              <input type="number" id="gen-n-fmin" name="noisewaves.freqMin" min="0" max="20" step="0.1" />
+              <label for="gen-n-fmax" title="Where a layer is strongest">Max frequency (waves/cm)</label>
+              <input type="number" id="gen-n-fmax" name="noisewaves.freqMax" min="0" max="20" step="0.1" />
+              <label for="gen-n-inv" title="Waves hardest where the noise is low, flat on the high ground. Plot it first">Inverted layer</label>
+              <input type="checkbox" id="gen-n-inv" name="noisewaves.inverted" />
+              <label for="gen-n-invc">Inverted layer colour</label>
+              <input type="color" id="gen-n-invc" name="noisewaves.invertedColor" />
+              <label for="gen-n-ridge" title="Waves only where the noise is high: the ridges the inverted layer leaves flat">Ridges layer</label>
+              <input type="checkbox" id="gen-n-ridge" name="noisewaves.ridges" />
+              <label for="gen-n-ridgec">Ridges layer colour</label>
+              <input type="color" id="gen-n-ridgec" name="noisewaves.ridgesColor" />
+              <label for="gen-n-level" title="Share of the noise range above which the ridges layer is drawn. 0 draws it on every row, full width">Ridge level (0–0.95)</label>
+              <input type="number" id="gen-n-level" name="noisewaves.ridgeLevel" min="0" max="0.95" step="0.05" />
             </fieldset>
             <fieldset class="gen-style" data-style="maze" hidden>
               <h3>Maze</h3>
