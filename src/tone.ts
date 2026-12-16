@@ -81,3 +81,46 @@ export function sampler(grid: ToneGrid, place: Placement): (p: Point) => number 
 export function gridToPlace(p: Point, grid: ToneGrid, place: Placement): Point {
   return { x: place.x + (p.x / grid.width) * place.width, y: place.y + (p.y / grid.height) * place.height };
 }
+
+/** Value at fraction q (0..1) of a 256-bin histogram of values in 0..1. */
+function percentile(hist: Uint32Array, total: number, q: number): number {
+  const target = q * total;
+  let acc = 0;
+  for (let i = 0; i < hist.length; i++) {
+    acc += hist[i];
+    if (acc >= target) return (i + 0.5) / hist.length;
+  }
+  return 1;
+}
+
+/** The strongest contrast auto tone sets: higher would turn sensor noise into ink. */
+const AUTO_MAX_CONTRAST = 80;
+
+/**
+ * Tone settings that make a photo read well without touching the sliders:
+ * auto levels stretch the 1st..99th percentile of luminance to black..white,
+ * then a gentle gamma moves the median toward mid-grey. Returns slider values
+ * (whole brightness and contrast, gamma to 0.05), so they stay editable.
+ */
+export function autoTone(lum: ArrayLike<number>, invert = false): ToneOptions {
+  const flat = { ...DEFAULT_TONE, invert };
+  if (lum.length === 0) return flat;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < lum.length; i++) hist[Math.min(255, Math.max(0, Math.floor(lum[i] * 256)))]++;
+  const lo = percentile(hist, lum.length, 0.01);
+  const hi = percentile(hist, lum.length, 0.99);
+  // A flat image has nothing to stretch.
+  if (hi - lo < 2 / 256) return flat;
+  const want = 1 / (hi - lo);
+  const contrast = Math.min(AUTO_MAX_CONTRAST, Math.max(0, Math.round((100 * (want - 1)) / (want + 1))));
+  const brightness = Math.max(-100, Math.min(100, Math.round(100 * (0.5 - (lo + hi) / 2))));
+  // Where the median lands after levels, and the gamma that would put it on
+  // mid-grey. Half of that correction (in log terms) keeps the photo's mood.
+  const c = contrast / 100;
+  const factor = (1 + c) / (1 - c);
+  const median = Math.min(1, Math.max(0, (percentile(hist, lum.length, 0.5) + brightness / 100 - 0.5) * factor + 0.5));
+  let gamma = 1;
+  if (median > 0.02 && median < 0.98) gamma = Math.sqrt(Math.log(median) / Math.log(0.5));
+  gamma = Math.round(Math.min(2, Math.max(0.5, gamma)) * 20) / 20;
+  return { brightness, contrast, gamma, invert };
+}

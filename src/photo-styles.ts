@@ -8,11 +8,25 @@ import { sampler, type Placement, type ToneGrid } from './tone';
 /** RDP tolerance for generated waves: well under the pen width, drops points on flat runs. */
 const WAVE_TOLERANCE = 0.05;
 
-/** Wave frequency at darkness d, as a fraction of the maximum: light areas wiggle slower. */
+/** Wave frequency at darkness d, as a fraction of the maximum: light areas wiggle slower. Used by the spiral. */
 const freqScale = (d: number) => 0.25 + 0.75 * d;
 
 /** Step along a wave so each full wave gets at least 8 points. */
 const waveStep = (frequency: number) => Math.min(0.5, 1 / (Math.max(0.01, frequency) * 8));
+
+/**
+ * Row wave frequency at darkness d, as a fraction of the maximum: white keeps
+ * a long period (and, with zero amplitude, draws straight), black the full
+ * frequency.
+ */
+export const rowFreqScale = (d: number) => 0.2 + 0.8 * Math.min(1, Math.max(0, d));
+
+/**
+ * Row wave amplitude at darkness d, as a fraction of the maximum: zero on
+ * white. The 1.5 power keeps light tones nearly flat so highlights stay clean
+ * and the photo keeps its contrast in ink.
+ */
+export const rowAmpScale = (d: number) => Math.min(1, Math.max(0, d)) ** 1.5;
 
 export interface SquiggleOptions {
   /** Number of rows across the height. */
@@ -21,34 +35,65 @@ export interface SquiggleOptions {
   amplitude: number;
   /** Waves per mm at full darkness. */
   frequency: number;
+  /** Join the rows end to end at the sheet edge into one stroke, so the pen lifts once. */
+  join: boolean;
 }
 
-/** Horizontal rows whose sine wiggle grows taller and tighter where the photo is darker. */
+/** Centred moving average of `v` over 2·radius + 1 samples, shrinking at the ends. */
+function smooth(v: Float64Array, radius: number): Float64Array {
+  if (radius < 1) return v;
+  const sum = new Float64Array(v.length + 1);
+  for (let i = 0; i < v.length; i++) sum[i + 1] = sum[i] + v[i];
+  const out = new Float64Array(v.length);
+  for (let i = 0; i < v.length; i++) {
+    const a = Math.max(0, i - radius);
+    const b = Math.min(v.length - 1, i + radius);
+    out[i] = (sum[b + 1] - sum[a]) / (b - a + 1);
+  }
+  return out;
+}
+
+/**
+ * Horizontal rows of sine waves, serpentine from the top: where the photo is
+ * darker the wave is taller and its period shorter, so more ink lands there.
+ * Phase is integrated along the row, so changing frequency never kinks the
+ * line. With `join` the rows become one stroke: each row ends at the edge of
+ * the placement and a short vertical connector there leads to the next.
+ */
 export function squiggle(grid: ToneGrid, place: Placement, o: SquiggleOptions): Polyline[] {
   const rows = Math.max(1, Math.round(o.lines));
   const gap = place.height / rows;
   const dark = sampler(grid, place);
   const step = waveStep(o.frequency);
   const n = Math.max(1, Math.ceil(place.width / step));
+  const dx = place.width / n;
   const amp = o.amplitude * gap;
+  // Smooth the tone over about half a row gap along the row: amplitude then
+  // swells and fades instead of jumping at hard edges.
+  const radius = Math.round(gap / 2 / dx);
   const out: Polyline[] = [];
   for (let r = 0; r < rows; r++) {
     const yc = place.y + (r + 0.5) * gap;
+    // Alternate direction so each row starts where the last one ended.
+    const xAt = (k: number) => (r % 2 === 0 ? place.x + k * dx : place.x + place.width - k * dx);
+    const raw = new Float64Array(n + 1);
+    for (let k = 0; k <= n; k++) {
+      const x = xAt(k);
+      // Average across the row's band so thin features between rows still count.
+      raw[k] = (dark({ x, y: yc - gap / 3 }) + dark({ x, y: yc }) + dark({ x, y: yc + gap / 3 })) / 3;
+    }
+    const tone = smooth(raw, radius);
     const pts: Polyline = [];
     let phase = 0;
     for (let k = 0; k <= n; k++) {
-      const x = place.x + (k / n) * place.width;
-      // Average across the row's band so thin features between rows still count.
-      const d = (dark({ x, y: yc - gap / 3 }) + dark({ x, y: yc }) + dark({ x, y: yc + gap / 3 })) / 3;
-      if (k > 0) phase += 2 * Math.PI * o.frequency * freqScale(d) * (place.width / n);
-      const y = yc + amp * d * Math.sin(phase);
-      pts.push({ x, y: Math.min(place.y + place.height, Math.max(place.y, y)) });
+      if (k > 0) phase += 2 * Math.PI * o.frequency * dx * (rowFreqScale(tone[k - 1]) + rowFreqScale(tone[k])) / 2;
+      const y = yc + amp * rowAmpScale(tone[k]) * Math.sin(phase);
+      pts.push({ x: xAt(k), y: Math.min(place.y + place.height, Math.max(place.y, y)) });
     }
-    // Alternate direction so consecutive rows start where the last one ended.
-    if (r % 2 === 1) pts.reverse();
-    out.push(simplifyRDP(pts, WAVE_TOLERANCE));
+    out.push(pts);
   }
-  return out;
+  if (o.join) return [simplifyRDP(out.flat(), WAVE_TOLERANCE)];
+  return out.map((l) => simplifyRDP(l, WAVE_TOLERANCE));
 }
 
 export interface SpiralOptions {
