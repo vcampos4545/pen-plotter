@@ -47,23 +47,32 @@ export const DEFAULT_GENERATE_OPTIONS: GenerateOptions = {
   flow: { seed: 1, scale: 120, curl: 1, spacing: 4, step: 0.5, maxLength: 400, minLength: 8 },
   noisewaves: {
     seed: 1,
-    scale: 120,
+    scale: 40,
     octaves: 2,
-    rows: 70,
-    amplitude: 0.9,
-    freqMin: 0.3,
-    freqMax: 2.5,
+    rows: 300,
+    amplitude: 3.2,
+    contours: 7,
+    ripple: 0.2,
+    freqMin: 3,
+    freqMax: 6,
     inverted: true,
     invertedColor: '#1d4ed8',
     ridges: true,
     ridgesColor: '#dc2626',
-    ridgeLevel: 0.5,
+    ridgeShift: 0.5,
   },
   maze: { seed: 1, cell: 8, solution: false },
 };
 
 /** Line simplification after fitting, mm. Well under a pen width. */
 const SIMPLIFY = 0.03;
+/**
+ * Noise waves are hundreds of rows close together: a coarser tolerance, still
+ * under a fine pen's width, keeps their point count plottable.
+ */
+const NOISE_WAVES_SIMPLIFY = 0.1;
+/** Preview pen width for noise waves, mm: a fine plotting pen. */
+const NOISE_WAVES_PEN = 0.3;
 /** Seeds are whole numbers in this range. */
 export const MAX_SEED = 999_999;
 
@@ -84,7 +93,9 @@ export function sanitizeGenerateOptions(raw: unknown): GenerateOptions {
   const lz = part('lorenz');
   const fl = part('flow');
   const mz = part('maze');
-  const nw = part('noisewaves');
+  // Noise waves saved before contours existed used a different look; start those from the defaults.
+  const nwSaved = part('noisewaves');
+  const nw: Record<string, unknown> = 'contours' in nwSaved ? nwSaved : {};
   const ring = int(sp.ring, d.spirograph.ring, 3, 400);
   const outside = bool(sp.outside, d.spirograph.outside);
   const map = (m: Record<string, unknown>, def: MapOptions): MapOptions => ({
@@ -138,15 +149,17 @@ export function sanitizeGenerateOptions(raw: unknown): GenerateOptions {
       seed: int(nw.seed, d.noisewaves.seed, 0, MAX_SEED),
       scale: num(nw.scale, d.noisewaves.scale, 5, 2000),
       octaves: int(nw.octaves, d.noisewaves.octaves, 1, 4),
-      rows: int(nw.rows, d.noisewaves.rows, 2, 400),
-      amplitude: num(nw.amplitude, d.noisewaves.amplitude, 0, 10),
-      freqMin: num(nw.freqMin, d.noisewaves.freqMin, 0, 20),
-      freqMax: num(nw.freqMax, d.noisewaves.freqMax, 0, 20),
+      rows: int(nw.rows, d.noisewaves.rows, 2, 1500),
+      amplitude: num(nw.amplitude, d.noisewaves.amplitude, 0, 20),
+      contours: num(nw.contours, d.noisewaves.contours, 0, 40),
+      ripple: num(nw.ripple, d.noisewaves.ripple, 0, 5),
+      freqMin: num(nw.freqMin, d.noisewaves.freqMin, 0, 30),
+      freqMax: num(nw.freqMax, d.noisewaves.freqMax, 0, 30),
       inverted: bool(nw.inverted, d.noisewaves.inverted),
       invertedColor: normalizeColor(nw.invertedColor) ?? d.noisewaves.invertedColor,
       ridges: bool(nw.ridges, d.noisewaves.ridges),
       ridgesColor: normalizeColor(nw.ridgesColor) ?? d.noisewaves.ridgesColor,
-      ridgeLevel: num(nw.ridgeLevel, d.noisewaves.ridgeLevel, 0, 0.95),
+      ridgeShift: num(nw.ridgeShift, d.noisewaves.ridgeShift, 0, 1),
     },
     maze: {
       seed: int(mz.seed, d.maze.seed, 0, MAX_SEED),
@@ -194,10 +207,10 @@ export function fitLines(lines: Polyline[], area: Rect): Polyline[] {
 }
 
 /** Simplify, round to 0.01 mm (keeps saved drawings small) and keep inside the area. */
-export function finish(lines: Polyline[], area: Rect): Polyline[] {
+export function finish(lines: Polyline[], area: Rect, tolerance = SIMPLIFY): Polyline[] {
   const r = (n: number) => Math.round(n * 100) / 100;
   return lines
-    .map((l) => dedupe(simplifyRDP(l, SIMPLIFY).map((p) => clampPoint({ x: r(p.x), y: r(p.y) }, area))))
+    .map((l) => dedupe(simplifyRDP(l, tolerance).map((p) => clampPoint({ x: r(p.x), y: r(p.y) }, area))))
     .filter((l) => l.length >= 2);
 }
 
@@ -205,6 +218,8 @@ export interface GenerateResult {
   lines: Polyline[];
   /** Pen colour of each line, when the style draws in more than one. Same length as `lines`. */
   colors?: string[];
+  /** Pen width the preview should draw with, mm, when the lines are too close for the usual one. */
+  penWidth?: number;
   /** Things worth telling the user about this result, e.g. a cap that was hit. */
   notes: string[];
 }
@@ -244,16 +259,16 @@ export function buildGenerate(area: Rect, o: GenerateOptions): GenerateResult {
         return { lines: [], notes };
       }
       const waves = noiseWaves(box, nw);
-      const inverted = finish(waves.inverted, area);
-      const ridges = finish(waves.ridges, area);
+      const inverted = finish(waves.inverted, area, NOISE_WAVES_SIMPLIFY);
+      const ridges = finish(waves.ridges, area, NOISE_WAVES_SIMPLIFY);
       const lines = [...inverted, ...ridges];
       const colors = [...inverted.map(() => nw.invertedColor), ...ridges.map(() => nw.ridgesColor)];
       notes.push(`Row gap ${waves.gap.toFixed(2)} mm.`);
       if (nw.inverted && nw.ridges) {
         notes.push(`Inverted layer: ${inverted.length} lines. Ridges layer: ${ridges.length} lines. Plot them with one pen each.`);
-        if (ridges.length === 0) notes.push('No ridges above this level. Lower the ridge level.');
       }
-      return { lines, colors, notes };
+      // Draw the preview about as fine as a fine pen on these close rows, so it shows their tone.
+      return { lines, colors, notes, penWidth: Math.min(NOISE_WAVES_PEN, waves.gap / 3) };
     }
     case 'maze': {
       const layout = mazeLayout(box, o.maze.cell);

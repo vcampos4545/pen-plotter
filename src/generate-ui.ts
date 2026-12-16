@@ -154,6 +154,7 @@ function renderPreview(): void {
     strokes: host.strokes(),
     previewStrokes: busy ? undefined : result?.lines,
     previewColors: busy ? undefined : result?.colors,
+    previewPenWidth: busy ? undefined : result?.penWidth,
   });
 }
 

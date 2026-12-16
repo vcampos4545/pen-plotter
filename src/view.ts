@@ -23,6 +23,11 @@ export interface Scene {
   previewStrokes?: Polyline[];
   /** Colour of each preview stroke; undefined draws it in the preview blue. */
   previewColors?: Array<string | undefined>;
+  /**
+   * Pen width for the preview strokes, mm, for lines closer together than the
+   * usual on-screen width: they are drawn this wide, even under a pixel.
+   */
+  previewPenWidth?: number;
   /** Pen-up moves, each a 2-point segment, in drawing order. */
   travel?: Polyline[];
   /** Eraser cursor, in mm. */
@@ -33,6 +38,8 @@ export interface Scene {
 
 const PAD_PX = 24;
 const PEN_WIDTH_MM = 0.6;
+/** Thinnest preview line for a style that asks for a fine pen, CSS px. */
+const MIN_PREVIEW_PX = 0.35;
 
 export class CanvasView {
   readonly canvas: HTMLCanvasElement;
@@ -138,15 +145,15 @@ export class CanvasView {
     ctx.lineJoin = 'round';
     const width = Math.max(1.25, PEN_WIDTH_MM * s);
     const lightSheet = isLightInk(scene.paperColor ?? '#ffffff');
-    const ink = (st: Polyline, color: string) => {
+    const ink = (st: Polyline, color: string, w = width) => {
       this.path(st);
       if (lightSheet && isLightInk(color)) {
         ctx.strokeStyle = '#8a919c';
-        ctx.lineWidth = width + 1.5;
+        ctx.lineWidth = w + 1.5;
         ctx.stroke();
       }
       ctx.strokeStyle = color;
-      ctx.lineWidth = width;
+      ctx.lineWidth = w;
       ctx.stroke();
     };
     scene.strokes.forEach((st, i) => {
@@ -155,7 +162,8 @@ export class CanvasView {
       ink(st, color ?? '#111');
     });
     ctx.globalAlpha = 1;
-    (scene.previewStrokes ?? []).forEach((st, i) => ink(st, scene.previewColors?.[i] ?? '#2563eb'));
+    const previewWidth = scene.previewPenWidth ? Math.max(MIN_PREVIEW_PX, scene.previewPenWidth * s) : width;
+    (scene.previewStrokes ?? []).forEach((st, i) => ink(st, scene.previewColors?.[i] ?? '#2563eb', previewWidth));
     ctx.lineWidth = width;
     ctx.strokeStyle = '#2563eb';
     if (scene.preview) {

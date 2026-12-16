@@ -319,28 +319,38 @@ request, and load only when **Streets** is first opened.
      or within half the *Line spacing* of another line or of themselves, so they never
      pile up. New lines start one spacing beside finished ones, then from a shuffled
      grid to fill holes. *Step* is the integration step.
-   - **Noise waves**: rows of horizontal sine waves whose height and tightness follow
-     a seeded Perlin noise field, in two colours, after plotter pieces that draw an
-     inverted blue layer and then a red layer over the ridges. The noise is sampled
-     over the area and scaled to 0..1. Each row is one wave across the sheet; its
-     phase is the running integral of the local frequency, so the wave tightens and
-     relaxes without a jump.
-     - The **inverted layer** (blue by default) uses 1 − noise: it swings hardest,
-       up to *Max amplitude* and at *Max frequency*, in the hollows of the noise
-       and lies almost flat at *Base frequency* on the high ground.
-     - The **ridges layer** (red by default) uses the noise itself, but only above
-       *Ridge level* (a share of the noise range), eased in from that level. It is
-       drawn only there, as separate pieces on the same rows, so on the high ground
-       the red waves sit over the flat blue lines and pick out the ridges. *Ridge
-       level* 0 draws it on every row, full width.
+   - **Noise waves**: hundreds of close rows lifted and lowered by a seeded Perlin
+     noise field, in two colours, after plotter pieces that draw an inverted blue
+     layer and then a red layer that brings out the ridges. The noise is sampled over
+     the area and scaled to 0..1. Each point of a row is lifted by a sine of the noise
+     value *at that point* (not of the distance along the row), so neighbouring rows
+     rise and fall together. Where the noise is steep their slopes stack up into dark
+     bands that follow its iso-lines, like the contours of a topographic map, and the
+     close rows in between read as a continuous tone.
+     - *Relief* is the tallest lift, in row gaps; bigger draws bolder contours.
+       *Contours* is how many bands span the noise range (the sine turns half a wave
+       per band), so more gives more, closer rings around each hill.
+     - Each row also carries *Fine waves*: small waves, up to the given height in row
+       gaps, that tighten from the *calm* to the *strong* frequency where the layer is
+       strongest. Their phase is the running integral of that frequency, so they
+       never jump. 0 leaves the rows smooth.
+     - Both layers cover the whole sheet. The **inverted layer** (blue by default) is
+       driven by 1 − noise: its relief is tallest and its fine waves strongest in the
+       hollows. The **ridges layer** (red by default) is driven by the noise itself
+       and is strongest on the high ground. Each keeps at least 40 % of the relief
+       everywhere. *Ridges shift* moves the red contours against the blue ones, in
+       bands: 0 lays them on top, 0.5 (the default) halfway between.
      - *Noise size* is the size of the hills and hollows, *Detail* adds finer
-       octaves, *Rows* sets the row count and *Max amplitude* is in row gaps (above
-       0.5 neighbouring rows cross). Each layer can be turned off and given its own
-       colour. The rows and their tallest waves are fitted inside the margin.
+       octaves and *Rows* is the row count of each layer. Each layer can be turned
+       off and given its own colour. The rows and their tallest swings are fitted
+       inside the margin. The lines are simplified to 0.1 mm, under a fine pen's
+       width, to keep the point count down: the defaults on a 400 × 400 mm sheet are
+       600 lines, about 190,000 points and 270 m of pen-down, roughly an hour and a
+       half at 3000 mm/min. Fewer rows plot faster.
      The preview shows the real colours. **Add to drawing** keeps each line's
      colour; plot it as in [Multi-colour drawings](#multi-colour-drawings).
 
-     ![The Generate dialog with Noise waves: blue waves in the hollows, red waves over the ridges](docs/images/noise-waves.png)
+     ![The Generate dialog with Noise waves: close blue and red rows whose relief forms topographic contours](docs/images/noise-waves.png)
    - **Maze**: a perfect maze (recursive backtracker; exactly one route between any two
      cells) of as many *Corridor width* cells as fit. Walls are merged into straight
      runs and the runs chained end to end, so a 47 × 47 maze plots as about 400 lines.
@@ -352,7 +362,7 @@ Lines are generated in a Web Worker, so the dialog stays responsive. The setting
 remembered. The tested parts are `src/noise.ts` (seeded Perlin noise),
 `src/curves.ts` (spirograph and harmonograph), `src/attractor.ts` (Lorenz, the 2D maps,
 presets and random chaotic parameters), `src/flowfield.ts` (streamlines and
-separation), `src/noisewaves.ts` (the noise grid, the waves and both layers), `src/maze.ts` (generation, solving, wall merging) and `src/generate.ts`
+separation), `src/noisewaves.ts` (the noise grid, the relief, the fine waves and both layers), `src/maze.ts` (generation, solving, wall merging) and `src/generate.ts`
 (options, fitting, the pipeline and Randomize). `src/generate-ui.ts` is the dialog
 wiring and loads only when **Generate** is first opened.
 

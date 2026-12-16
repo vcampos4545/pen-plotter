@@ -3,11 +3,12 @@ import { buildGenerate, DEFAULT_GENERATE_OPTIONS, sanitizeGenerateOptions, type 
 import { drawableRect, insideRect, type Polyline } from '../src/geometry';
 import { buildJob } from '../src/job';
 import { newId, type Stroke } from '../src/drawing';
-import { noiseField, noiseWaves, rowGap, type NoiseWavesOptions } from '../src/noisewaves';
+import { noiseField, noiseWaves, relief, rowGap, type NoiseWavesOptions } from '../src/noisewaves';
+import { STORAGE_POINT_LIMIT } from '../src/photo';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
 const box = { minX: 10, minY: 10, maxX: 190, maxY: 140 };
-const base: NoiseWavesOptions = { ...DEFAULT_GENERATE_OPTIONS.noisewaves, rows: 20 };
+const base: NoiseWavesOptions = { ...DEFAULT_GENERATE_OPTIONS.noisewaves, rows: 40 };
 const area = drawableRect(200, 150, 10);
 const gen = (nw: Partial<NoiseWavesOptions> = {}): GenerateOptions => ({
   ...DEFAULT_GENERATE_OPTIONS,
@@ -24,11 +25,12 @@ describe('noiseWaves', () => {
     expect(noiseWaves(box, { ...base, seed: 2 })).not.toEqual(a);
   });
 
-  it('draws one inverted line per row, across the full width', () => {
+  it('draws one line per row in each layer, across the full width', () => {
     for (const rows of [2, 7, 33]) {
       const w = noiseWaves(box, { ...base, rows });
       expect(w.inverted).toHaveLength(rows);
-      for (const l of w.inverted) {
+      expect(w.ridges).toHaveLength(rows);
+      for (const l of [...w.inverted, ...w.ridges]) {
         const xs = l.map((p) => p.x).sort((a, b) => a - b);
         expect(xs[0]).toBeCloseTo(box.minX, 6);
         expect(xs[xs.length - 1]).toBeCloseTo(box.maxX, 6);
@@ -36,53 +38,116 @@ describe('noiseWaves', () => {
     }
   });
 
-  it('keeps every wave within its amplitude of its row and inside the box', () => {
-    const o = { ...base, amplitude: 2 };
+  it('keeps every row within its relief and fine waves of its centre and inside the box', () => {
+    const o = { ...base, amplitude: 2, ripple: 0.5 };
     const w = noiseWaves(box, o);
-    const gap = rowGap(box.maxY - box.minY, o.rows, o.amplitude);
+    const gap = rowGap(box.maxY - box.minY, o.rows, o.amplitude + o.ripple);
     expect(w.gap).toBeCloseTo(gap, 9);
-    const amp = o.amplitude * gap;
+    const swing = (o.amplitude + o.ripple) * gap;
     // Rows go top to bottom, one line each.
-    w.inverted.forEach((l, i) => {
-      const centre = box.minY + amp + i * gap;
-      for (const y of ys(l)) expect(Math.abs(y - centre)).toBeLessThanOrEqual(amp + 1e-9);
-    });
+    for (const layer of [w.inverted, w.ridges]) {
+      layer.forEach((l, i) => {
+        const centre = box.minY + swing + i * gap;
+        for (const y of ys(l)) expect(Math.abs(y - centre)).toBeLessThanOrEqual(swing + 1e-9);
+      });
+    }
     for (const l of [...w.inverted, ...w.ridges]) for (const p of l) expect(insideRect(p, box)).toBe(true);
-    // The outer waves reach the edges: the box is filled top to bottom.
+    // The outer rows swing out to the edges: the box is filled top to bottom.
     const all = w.inverted.flatMap(ys);
-    expect(Math.min(...all)).toBeLessThan(box.minY + amp * 0.5);
-    expect(Math.max(...all)).toBeGreaterThan(box.maxY - amp * 0.5);
+    expect(Math.min(...all)).toBeLessThan(box.minY + swing * 0.5);
+    expect(Math.max(...all)).toBeGreaterThan(box.maxY - swing * 0.5);
   });
 
-  it('bends smoothly: no jumps between neighbouring points', () => {
-    const o = { ...base, freqMax: 5 };
+  it('lifts each point by a sine of the noise there, not of the distance along the row', () => {
+    const o = { ...base, ripple: 0 };
     const w = noiseWaves(box, o);
-    const amp = o.amplitude * w.gap;
+    const swing = o.amplitude * w.gap;
+    const rowYs = w.inverted.map((_, i) => box.minY + swing + i * w.gap);
+    const field = noiseField(box, o, rowYs);
+    for (const [layer, inverted] of [[w.inverted, true], [w.ridges, false]] as const) {
+      layer.forEach((l, i) => {
+        for (const p of l) expect(p.y - rowYs[i]).toBeCloseTo(relief(field(p.x, rowYs[i]), inverted, o, swing), 9);
+      });
+    }
+  });
+
+  it('keeps neighbouring rows in step, so their crests line up into contours', () => {
+    const o = { ...base, rows: 120, ripple: 0 };
+    const w = noiseWaves(box, o);
+    // Lift of each row above its centre, sampled at the same x on every row.
+    const lift = (l: Polyline, i: number) => {
+      const centre = box.minY + o.amplitude * w.gap + i * w.gap;
+      const sorted = [...l].sort((a, b) => a.x - b.x);
+      return Array.from({ length: 100 }, (_, k) => {
+        const x = box.minX + ((box.maxX - box.minX) * (k + 0.5)) / 100;
+        const j = sorted.findIndex((p) => p.x >= x);
+        return sorted[j].y - centre;
+      });
+    };
+    const lifts = w.inverted.map(lift);
+    const corr = (a: number[], b: number[]) => {
+      const dot = (p: number[], q: number[]) => p.reduce((s, v, k) => s + v * q[k], 0);
+      return dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b));
+    };
+    let sum = 0;
+    for (let i = 1; i < lifts.length; i++) sum += corr(lifts[i - 1], lifts[i]);
+    expect(sum / (lifts.length - 1)).toBeGreaterThan(0.9);
+  });
+
+  it('turns the relief more often with more contours', () => {
+    const crossings = (contours: number) => {
+      const o = { ...base, contours, ripple: 0 };
+      const w = noiseWaves(box, o);
+      let n = 0;
+      w.inverted.forEach((l, i) => {
+        const centre = box.minY + o.amplitude * w.gap + i * w.gap;
+        for (let k = 1; k < l.length; k++) if (Math.sign(l[k].y - centre) !== Math.sign(l[k - 1].y - centre)) n++;
+      });
+      return n;
+    };
+    expect(crossings(10)).toBeGreaterThan(crossings(3) * 2);
+  });
+
+  it('makes the inverted relief tallest in the hollows and the ridges relief tallest on the high ground', () => {
+    const o = { ...base, contours: 7.5 };
+    const amp = 1;
+    const mean = (inverted: boolean, from: number, to: number) => {
+      let s = 0;
+      let n = 0;
+      for (let v = from; v <= to; v += 0.001, n++) s += Math.abs(relief(v, inverted, o, amp));
+      return s / n;
+    };
+    expect(mean(true, 0, 0.25)).toBeGreaterThan(mean(true, 0.75, 1) * 1.5);
+    expect(mean(false, 0.75, 1)).toBeGreaterThan(mean(false, 0, 0.25) * 1.5);
+    // Both layers keep some relief everywhere, so both cover the sheet.
+    expect(mean(true, 0.75, 1)).toBeGreaterThan(0.2);
+    expect(mean(false, 0, 0.25)).toBeGreaterThan(0.2);
+  });
+
+  it('shifts the ridges contours against the inverted ones by the ridges shift', () => {
+    // Shift 0 lifts both layers the same way, a full band (1) the opposite way.
+    for (let v = 0.01; v < 1; v += 0.01) {
+      const inv = relief(v, true, { ...base, ridgeShift: 0 }, 1);
+      const same = relief(v, false, { ...base, ridgeShift: 0 }, 1);
+      const opposite = relief(v, false, { ...base, ridgeShift: 1 }, 1);
+      if (Math.abs(inv) < 1e-6) continue;
+      expect(Math.sign(same)).toBe(Math.sign(inv));
+      expect(Math.sign(opposite)).toBe(-Math.sign(inv));
+    }
+  });
+
+  it('adds fine waves that are smooth, with no jumps between neighbouring points', () => {
+    const smooth = noiseWaves(box, { ...base, ripple: 0 });
+    const o = { ...base, ripple: 0.5, freqMax: 10 };
+    const w = noiseWaves(box, o);
+    expect(w.inverted).not.toEqual(smooth.inverted);
+    const amp = (o.amplitude + o.ripple) * w.gap;
     for (const l of [...w.inverted, ...w.ridges]) {
       for (let i = 1; i < l.length; i++) {
-        // At 16 samples per wave a sine moves at most amp·2π/16 per step, plus a little for the changing amplitude.
         expect(Math.abs(l[i].y - l[i - 1].y)).toBeLessThan(amp * 0.5);
-        expect(Math.abs(l[i].x - l[i - 1].x)).toBeLessThanOrEqual(1 + 1e-9);
+        expect(Math.abs(l[i].x - l[i - 1].x)).toBeLessThanOrEqual(0.25 + 1e-9);
       }
     }
-  });
-
-  it('draws the ridges only where the noise is above the level', () => {
-    const rows = 20;
-    const amp = base.amplitude * rowGap(box.maxY - box.minY, rows, base.amplitude);
-    const rowYs = Array.from({ length: rows }, (_, i) => box.minY + amp + i * rowGap(box.maxY - box.minY, rows, base.amplitude));
-    const field = noiseField(box, base, rowYs);
-    const w = noiseWaves(box, { ...base, ridgeLevel: 0.6 });
-    expect(w.ridges.length).toBeGreaterThan(0);
-    for (const l of w.ridges) {
-      // Each piece sits on a row; find it from the piece's mean height.
-      const mean = ys(l).reduce((s, y) => s + y, 0) / l.length;
-      const row = rowYs.reduce((best, y) => (Math.abs(y - mean) < Math.abs(best - mean) ? y : best));
-      for (const p of l) expect(field(p.x, row)).toBeGreaterThan(0.6);
-    }
-    // A higher level leaves less red.
-    const len = (ls: Polyline[]) => ls.reduce((s, l) => s + l.length, 0);
-    expect(len(noiseWaves(box, { ...base, ridgeLevel: 0.85 }).ridges)).toBeLessThan(len(w.ridges));
   });
 
   it('leaves a layer out when it is off', () => {
@@ -116,7 +181,7 @@ describe('noise waves in Generate', () => {
     const blue = r.colors!.filter((c) => c === base.invertedColor).length;
     const red = r.colors!.filter((c) => c === base.ridgesColor).length;
     expect(blue).toBe(base.rows);
-    expect(red).toBeGreaterThan(0);
+    expect(red).toBe(base.rows);
     expect(blue + red).toBe(r.lines.length);
     // The inverted layer comes first, so it is drawn first and sits under the ridges.
     expect(r.colors!.slice(0, blue).every((c) => c === base.invertedColor)).toBe(true);
@@ -133,11 +198,23 @@ describe('noise waves in Generate', () => {
   it('sanitizes the options', () => {
     const o = sanitizeGenerateOptions({
       style: 'noisewaves',
-      noisewaves: { rows: '1', amplitude: '99', octaves: '9', ridgeLevel: '2', invertedColor: '#ABC', ridgesColor: 'red', inverted: false },
+      noisewaves: { rows: '1', amplitude: '99', contours: -3, ripple: '9', octaves: '9', ridgeShift: '2', invertedColor: '#ABC', ridgesColor: 'red', inverted: false },
     });
     expect(o.style).toBe('noisewaves');
-    expect(o.noisewaves).toMatchObject({ rows: 2, amplitude: 10, octaves: 4, ridgeLevel: 0.95, invertedColor: '#aabbcc', inverted: false });
+    expect(o.noisewaves).toMatchObject({ rows: 2, amplitude: 20, contours: 0, ripple: 5, octaves: 4, ridgeShift: 1, invertedColor: '#aabbcc', inverted: false });
     expect(o.noisewaves.ridgesColor).toBe(DEFAULT_GENERATE_OPTIONS.noisewaves.ridgesColor);
+  });
+
+  it('starts noise waves saved by the old look from the new defaults', () => {
+    const old = { seed: 9, scale: 120, rows: 70, amplitude: 0.9, freqMin: 0.3, freqMax: 2.5, ridgeLevel: 0.5, invertedColor: '#000000' };
+    expect(sanitizeGenerateOptions({ style: 'noisewaves', noisewaves: old }).noisewaves).toEqual(DEFAULT_GENERATE_OPTIONS.noisewaves);
+  });
+
+  it('keeps the default plottable on a 400 mm sheet', () => {
+    const big = drawableRect(400, 400, 10);
+    const r = buildGenerate(big, { ...DEFAULT_GENERATE_OPTIONS, style: 'noisewaves' });
+    const points = r.lines.reduce((s, l) => s + l.length, 0);
+    expect(points).toBeLessThan(STORAGE_POINT_LIMIT);
   });
 
   it('plots one colour at a time inside the margin', () => {
