@@ -7,11 +7,16 @@ import {
   DEFAULT_PHOTO_OPTIONS,
   estimatePhoto,
   framePhoto,
+  layerGrid,
   PHOTO_STYLES,
+  photoInks,
+  previewPaper,
   sanitizePhotoOptions,
+  DARK_PAPER,
   type PhotoInput,
   type PhotoOptions,
 } from '../src/photo';
+import { listPens, normalizeColor } from '../src/pens';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { adjustTone, autoTone, DEFAULT_TONE, luminance, sampler } from '../src/tone';
 
@@ -159,7 +164,12 @@ describe('buildPhoto', () => {
     height: h,
     place,
     area,
-    options: { ...DEFAULT_PHOTO_OPTIONS, tsp: { points: 300, timeLimit: 1 }, ...o },
+    options: {
+      ...DEFAULT_PHOTO_OPTIONS,
+      tsp: { points: 300, timeLimit: 1 },
+      tsp2: { ...DEFAULT_PHOTO_OPTIONS.tsp2, invertedPoints: 200, normalPoints: 300, timeLimit: 2 },
+      ...o,
+    },
   });
 
   for (const style of PHOTO_STYLES) {
@@ -222,5 +232,116 @@ describe('estimate', () => {
     const s = { drawFeed: 600, travelFeed: 2400, penDwell: 0.5 };
     const e = estimatePhoto(lines, s);
     expect(e).toEqual({ lines: 2, points: 4, drawLength: 60, travel: 40, seconds: 6 + 1 + 2 });
+  });
+});
+
+describe('two-ink TSP', () => {
+  // Left half dark, right half light, so the layers should separate.
+  const w = 60;
+  const h = 40;
+  const lum = image(w, h, (x) => (x < w / 2 ? 0.1 : 0.9));
+  const input = (t2: Partial<PhotoOptions['tsp2']> = {}): PhotoInput => ({
+    luminance: lum,
+    width: w,
+    height: h,
+    place,
+    area,
+    options: {
+      ...DEFAULT_PHOTO_OPTIONS,
+      style: 'tsp2',
+      tsp2: { ...DEFAULT_PHOTO_OPTIONS.tsp2, invertedPoints: 150, normalPoints: 250, timeLimit: 20, ...t2 },
+    },
+  });
+  const midX = place.x + place.width / 2;
+  const share = (l: { x: number }[], light: boolean) => l.filter((p) => (p.x > midX) === light).length / l.length;
+
+  it('draws the inverted layer then the normal layer, each one stroke in its colour', () => {
+    const r = buildPhoto(input());
+    expect(r.lines).toHaveLength(2);
+    expect(r.colors).toEqual(['#ffffff', '#000000']);
+    // Every stipple is a vertex of its layer's path (rounding can merge a few).
+    expect(r.lines[0].length).toBeGreaterThan(140);
+    expect(r.lines[1].length).toBeGreaterThan(240);
+    for (const l of r.lines) for (const p of l) expect(insideRect(p, area)).toBe(true);
+  });
+
+  it('places inverted stipples in the light areas and normal stipples in the dark ones', () => {
+    const [inverted, normal] = buildPhoto(input()).lines;
+    expect(share(inverted, true)).toBeGreaterThan(0.75);
+    expect(share(normal, false)).toBeGreaterThan(0.75);
+    const tone = { width: 3, height: 1, values: Float32Array.from([0, 0.25, 1]) };
+    expect(Array.from(layerGrid(tone, true).values)).toEqual([1, 0.75, 0]);
+    expect(Array.from(layerGrid(tone, false, 2).values)).toEqual([0, 0.0625, 1]);
+    expect(Array.from(layerGrid(tone, true, 2).values)).toEqual([1, 0.5625, 0]);
+  });
+
+  it('is deterministic for a seed, and the seed changes the stipples', () => {
+    const a = buildPhoto(input({ seed: 7 }));
+    expect(buildPhoto(input({ seed: 7 }))).toEqual(a);
+    expect(buildPhoto(input({ seed: 8 })).lines[0]).not.toEqual(a.lines[0]);
+  });
+
+  it('keeps each layer optional and takes its colour', () => {
+    const only = buildPhoto(input({ inverted: false, normalColor: '#1d4ed8' }));
+    expect(only.lines).toHaveLength(1);
+    expect(only.colors).toEqual(['#1d4ed8']);
+    expect(buildPhoto(input({ normal: false })).colors).toEqual(['#ffffff']);
+    expect(buildPhoto(input({ inverted: false, normal: false })).lines).toEqual([]);
+  });
+
+  it('plots as two pen passes: white first, then black, each with its own G-code', () => {
+    const r = buildPhoto(input());
+    // As the app inserts them: each line a stroke carrying its colour.
+    const strokes = r.lines.map((points, i) => ({ id: newId(), kind: 'freehand' as const, points, color: normalizeColor(r.colors![i]) }));
+    expect(listPens(strokes)).toEqual([
+      { color: '#ffffff', strokes: 1 },
+      { color: '#000000', strokes: 1 },
+    ]);
+    const settings = { ...DEFAULT_SETTINGS, paperWidth: 200, paperHeight: 150, optimizeTimeMs: 50 };
+    const white = buildJob(strokes, settings, '#ffffff');
+    const black = buildJob(strokes, settings, '#000000');
+    expect(white.plan.inputCount).toBe(1);
+    expect(black.plan.inputCount).toBe(1);
+    expect(white.gcode).toContain('; pen: white #ffffff');
+    expect(black.gcode).toContain('; pen: black #000000');
+    // One continuous path: the pen goes down once per pass.
+    for (const job of [white, black]) expect(job.plan.strokes).toHaveLength(1);
+  });
+
+  it('leaves the single-ink TSP style as it was', () => {
+    const r = buildPhoto({ ...input(), options: { ...input().options, style: 'tsp', tsp: { points: 200, timeLimit: 5 } } });
+    expect(r.lines).toHaveLength(1);
+    expect(r.colors).toBeUndefined();
+    // Darkness only: the stipples sit in the dark half.
+    expect(share(r.lines[0], false)).toBeGreaterThan(0.75);
+  });
+
+  it('sanitizes the layer options and the preview paper', () => {
+    const o = sanitizePhotoOptions({
+      paper: '#ABC',
+      tsp2: { inverted: 'yes', invertedColor: 'white', normalPoints: 1e9, timeLimit: 0, seed: -3 },
+    });
+    expect(o.paper).toBe('#aabbcc');
+    expect(o.tsp2.inverted).toBe(true);
+    expect(o.tsp2.invertedColor).toBe('#ffffff');
+    expect(o.tsp2.normalPoints).toBe(50_000);
+    expect(o.tsp2.timeLimit).toBe(0.5);
+    expect(o.tsp2.seed).toBe(0);
+    expect(sanitizePhotoOptions({ paper: 'pink' }).paper).toBe('auto');
+  });
+
+  it('previews dark paper when a light ink is on, unless a paper is chosen', () => {
+    const o = (style: PhotoOptions['style'], t2: Partial<PhotoOptions['tsp2']> = {}, paper = 'auto'): PhotoOptions => ({
+      ...DEFAULT_PHOTO_OPTIONS,
+      style,
+      paper,
+      tsp2: { ...DEFAULT_PHOTO_OPTIONS.tsp2, ...t2 },
+    });
+    expect(photoInks(o('tsp2'))).toEqual(['#ffffff', '#000000']);
+    expect(previewPaper(o('tsp2'))).toBe(DARK_PAPER);
+    expect(previewPaper(o('tsp2', { inverted: false }))).toBe('#ffffff');
+    expect(previewPaper(o('tsp2', { invertedColor: '#1d4ed8' }))).toBe('#ffffff');
+    expect(previewPaper(o('tsp'))).toBe('#ffffff');
+    expect(previewPaper(o('tsp2', {}, '#c9a77c'))).toBe('#c9a77c');
   });
 });

@@ -40,7 +40,7 @@ npm run build      # typecheck and production build into dist/
 - **Topo** opens a world map for drawing contour lines or ridgelines of real terrain.
   See [Topo lines](#topo-lines) and [Ridgelines](#ridgelines) below.
 - **Photo** turns a photo into lines: squiggles, a spiral, hatching, outlines or TSP
-  art. See [Photo to lines](#photo-to-lines) below. Dropping a photo on the sheet
+  art, in one ink or two (white on dark paper, then black). See [Photo to lines](#photo-to-lines) below. Dropping a photo on the sheet
   opens it too.
 - **Streets** draws roads, rivers and coastlines from OpenStreetMap for a box on the
   map. See [Street maps](#street-maps) below.
@@ -175,6 +175,9 @@ and the options).
 2. Pick a **Style** and **Framing**. **Crop to fill** cuts the photo to the shape of
    the drawable area so the lines fill the sheet; **Fit whole photo** keeps all of it
    and leaves margins. The thumbnail shows the photo as the generator sees it.
+   **Preview paper** colours the sheet in the preview only, so light ink can be judged
+   on screen; it does not change the G-code. *Auto* shows charcoal paper while a style
+   uses a light ink (the two-ink TSP's white layer) and white paper otherwise.
 3. Each new photo gets **auto levels**: the darkest and lightest 1% of its pixels are
    stretched to black and white, and a gentle **Gamma** moves the median toward
    mid-grey. The result lands on the sliders, so **Brightness**, **Contrast** and
@@ -201,19 +204,37 @@ and the options).
    - **TSP art**: *Points* stipples placed by darkness (weighted Lloyd relaxation),
      joined into one continuous path by a nearest-neighbour tour improved with 2-opt.
      *Time limit* caps stippling plus path optimization.
-4. The preview shows the lines in blue on the sheet, with the line count, points,
+   - **TSP art, two inks**: two TSP paths over the same photo, after plotter pieces
+     drawn in white ink on dark paper and then in black. The *inverted layer* places
+     its stipples by lightness (white by default) and is plotted first; the *normal
+     layer* places them by darkness (black by default) and brings out the details.
+     Each layer has its own on/off, colour and *points* (the detail layer usually
+     wants more; 6,000 and 12,000 by default). *Layer contrast* raises each layer's
+     tone to a power (3 by default), so the white ink gathers in the highlights and
+     the black in the shadows instead of both filling the mid-tones. *Time limit,
+     both layers* is one budget for the whole style, split between the layers in
+     proportion to their points (time the first layer leaves unused goes to the
+     second); within a layer it caps stippling plus path optimization as above.
+     *Seed* changes the stipple pattern; the same photo, settings and seed give the
+     same paths. Each layer is one continuous stroke in its colour, so it plots as
+     one pen pass per layer: see [Multi-colour drawings](#multi-colour-drawings).
+
+   ![TSP art, two inks: an owl drawn as a white path and a black path on charcoal preview paper](docs/images/photo-tsp-two-inks.png)
+
+4. The preview shows the lines in blue on the sheet (two-ink TSP in its inks), with the line count, points,
    pen-down length, an approximate pen-up distance and draw time. A warning appears
    for jobs over 2 hours, drawings too big to autosave (over 200,000 points: export
    JSON to keep them) and more than 8,000 separate lines (slow path planning).
 5. Press **Add to drawing**. The lines become ordinary strokes, added as one undo step.
+   Two-ink TSP strokes keep their colours.
 
 Lines are generated in a Web Worker, so the dialog stays responsive while TSP runs.
 The photo is scaled to at most 640 pixels on its longer side for processing. The
 settings are remembered; the photo is not. The tested parts are `src/tone.ts`
 (luminance, tone adjustments, auto levels, sampling), `src/photo-styles.ts` (wave rows,
 spiral, hatching), `src/edges.ts` (edge detection and tracing), `src/stipple.ts` (stippling,
-tour and line ordering) and `src/photo.ts` (framing, options, the pipeline and the
-estimate). `src/photo-ui.ts` is the dialog wiring and loads only when **Photo** is
+tour and line ordering) and `src/photo.ts` (framing, options, the pipeline including
+the two-ink layers and preview paper, and the estimate). `src/photo-ui.ts` is the dialog wiring and loads only when **Photo** is
 first opened.
 
 ### Street maps
@@ -337,8 +358,10 @@ wiring and loads only when **Generate** is first opened.
 
 ### Multi-colour drawings
 
-Strokes can carry a pen colour. Only Generate's **Noise waves** makes coloured strokes
-for now; everything drawn by hand or with the other tools uses the default black pen.
+Strokes can carry a pen colour. Generate's **Noise waves** and Photo's **TSP art, two
+inks** make coloured strokes; everything drawn by hand or with the other tools uses
+the default black pen. White and other very light inks get a thin grey outline on the
+white sheet so they stay visible; the Photo preview can show dark paper instead.
 The canvas, the SVG export (a `stroke` colour on each coloured `polyline`) and the
 JSON file (a `color` on each coloured stroke) keep the colours, and both import them
 back. Drawings saved before colours existed load as before, all in the default pen.
@@ -355,15 +378,18 @@ cover only that colour, and the program starts with a `; pen: blue #1d4ed8` comm
 
 To plot a two-colour drawing:
 
-1. Set the origin once and load the first pen (for Noise waves, blue).
+1. Set the origin once and load the first pen (for Noise waves, blue; for two-ink TSP,
+   white, on dark paper).
 2. Pick the first colour in the Pen menu and press **Send to Plotter**.
 3. When it is done, press **Pen up**, swap in the second pen at the same height, and
    pick the next colour. Do not press **Set origin** or move the paper in between:
    every job starts and ends at X0 Y0, so the colours line up.
 4. Press **Send to Plotter** again.
 
+![Two-ink TSP added to the drawing with the white pen picked: the white path outlined in grey, the black one faded](docs/images/photo-tsp-two-inks-pen.png)
+
 Drawings in one colour show no menu and plot exactly as before. The tested parts are
-`src/pens.ts` (colours, the pen list and picking a pen's strokes), the colour handling
+`src/pens.ts` (colours, light-ink detection, the pen list and picking a pen's strokes), the colour handling
 in `src/drawing.ts` and the `pen` argument of `buildJob` in `src/job.ts`.
 
 ### Text
