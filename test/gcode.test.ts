@@ -140,6 +140,27 @@ describe('buildJob', () => {
     expect(job.gcode[job.gcode.length - 1]).toBe('G0 X0 Y0');
   });
 
+  it('plans only the picked pen, and names it in the program', () => {
+    const blue = { ...stroke([[20, 20], [60, 20]]), color: '#1d4ed8' };
+    const red = { ...stroke([[20, 40], [60, 40]]), color: '#dc2626' };
+    const black = stroke([[20, 60], [60, 60]]);
+    const strokes = [blue, red, black];
+    const ys = (g: string[]) => new Set(g.filter((l) => l.startsWith('G1 ')).map((l) => / Y([\d.]+)/.exec(l)?.[1]));
+    // Paper y = 20 / 40 / 60 is machine y = 380 / 360 / 340.
+    const b = buildJob(strokes, DEFAULT_SETTINGS, '#1d4ed8');
+    expect(b.plan.inputCount).toBe(1);
+    expect(ys(b.gcode)).toEqual(new Set(['380']));
+    expect(b.gcode).toContain('; pen: blue #1d4ed8');
+    expect(ys(buildJob(strokes, DEFAULT_SETTINGS, '#dc2626').gcode)).toEqual(new Set(['360']));
+    expect(ys(buildJob(strokes, DEFAULT_SETTINGS, '#000000').gcode)).toEqual(new Set(['340']));
+    // Without a pen every stroke is planned and the program is as before.
+    const all = buildJob(strokes, DEFAULT_SETTINGS);
+    expect(ys(all.gcode)).toEqual(new Set(['380', '360', '340']));
+    expect(all.gcode.some((l) => l.startsWith('; pen:'))).toBe(false);
+    // Every pen's job starts and ends at the same origin, so the layers line up.
+    for (const g of [b.gcode, all.gcode]) expect(g[g.length - 1]).toBe('G0 X0 Y0');
+  });
+
   it('produces no G-code when anything is out of bounds', () => {
     const job = buildJob([stroke([[2, 2], [50, 50]])], DEFAULT_SETTINGS);
     expect(job.bounds.ok).toBe(false);

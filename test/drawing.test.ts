@@ -57,6 +57,22 @@ describe('JSON', () => {
     ]);
   });
 
+  it('keeps pen colours, and loads older files without them', () => {
+    const strokes = [{ ...s('a', [[1, 2], [3, 4]]), color: '#1d4ed8' }, s('b', [[5, 6], [7, 8]])];
+    const file = toJSON(strokes, 400, 400);
+    expect(file.version).toBe(1);
+    // Uncoloured strokes are written exactly as before.
+    expect(file.strokes[1]).toEqual({ kind: 'freehand', points: [[5, 6], [7, 8]] });
+    const back = fromJSON(JSON.parse(JSON.stringify(file)));
+    expect(back.map((x) => x.color)).toEqual(['#1d4ed8', undefined]);
+    expect('color' in back[1]).toBe(false);
+    const old = { format: 'pen-plotter-drawing', version: 1, width: 400, height: 400, strokes: [{ kind: 'line', points: [[1, 1], [2, 2]] }] };
+    expect(fromJSON(old)).toEqual([expect.objectContaining({ kind: 'line', points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] })]);
+    expect('color' in fromJSON(old)[0]).toBe(false);
+    // A colour that is not hex is dropped, not passed to the canvas or SVG.
+    expect(fromJSON({ strokes: [{ points: [[1, 1]], color: 'url(javascript:x)' }] })[0].color).toBeUndefined();
+  });
+
   it('rejects junk', () => {
     expect(() => fromJSON({ nope: 1 })).toThrow();
     expect(fromJSON({ strokes: [{ points: [[1, 'x'], [2, 2]] }] })[0].points).toEqual([{ x: 2, y: 2 }]);
@@ -81,6 +97,18 @@ describe('SVG', () => {
     expect(svg).toContain('viewBox="0 0 400 300"');
     const back = fromSVG(svg);
     expect(back.map((x) => [x.kind, x.points])).toEqual(strokes.map((x) => [x.kind, x.points]));
+  });
+
+  it('writes and reads pen colours', () => {
+    const plain = [s('a', [[10, 20], [30, 40]])];
+    expect(toSVG(plain, 400, 300)).not.toMatch(/<polyline[^>]* stroke=/);
+    const strokes = [{ ...s('a', [[10, 20], [30, 40]]), color: '#dc2626' }, s('b', [[1, 1], [2, 2]])];
+    const svg = toSVG(strokes, 400, 300);
+    expect(svg).toContain('<polyline data-kind="freehand" stroke="#dc2626" points="10,20 30,40"/>');
+    expect(fromSVG(svg).map((x) => x.color)).toEqual(['#dc2626', undefined]);
+    // stroke-width is not a colour; named colours are left to the default pen.
+    const other = '<svg viewBox="0 0 10 10"><line stroke-width="2" x1="0" y1="0" x2="1" y2="1"/><line stroke="red" x1="0" y1="0" x2="1" y2="1"/><line stroke="#0F0" x1="0" y1="0" x2="1" y2="1"/></svg>';
+    expect(fromSVG(other).map((x) => x.color)).toEqual([undefined, undefined, '#00ff00']);
   });
 
   it('imports line, polygon and straight paths with unit scaling', () => {

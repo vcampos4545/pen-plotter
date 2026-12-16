@@ -45,12 +45,14 @@ npm run build      # typecheck and production build into dist/
 - **Streets** draws roads, rivers and coastlines from OpenStreetMap for a box on the
   map. See [Street maps](#street-maps) below.
 - **Generate** makes math art: spirographs, harmonographs, strange attractors, flow
-  fields and mazes. See [Generate](#generate) below.
+  fields, two-colour noise waves and mazes. See [Generate](#generate) below.
 - **Text** draws lettering in single-stroke or outline fonts, filled, bent and
   shadowed. See [Text](#text) below.
 - **Send to Plotter** runs flatten → simplify → optimize → G-code → stream. It is
   disabled unless the indicator says Connected and the drawing is inside the margin.
-  **Download G-code** saves the same program to a file.
+  **Download G-code** saves the same program to a file. A drawing in more than one
+  colour shows a **Pen** menu above Send that picks which colour to plot. See
+  [Multi-colour drawings](#multi-colour-drawings) below.
 - The stats panel shows pen-up travel as drawn vs. after optimization. Tick
   **Show pen-up moves** to overlay the planned travel in red.
 - **Job** shows lines sent and acknowledged and a percentage, with Pause, Resume and Stop.
@@ -254,11 +256,12 @@ request, and load only when **Streets** is first opened.
 ### Generate
 
 1. Press **Generate** and pick a **Style**. The preview shows the lines in blue on the
-   sheet, with the same line count, distance, draw-time estimate and warnings as Photo.
+   sheet (Noise waves in its own colours), with the same line count, distance,
+   draw-time estimate and warnings as Photo.
 2. Tune it. **Size** is the share of the drawable area to use; every style is fitted
    inside the margin, centred, and curves keep their proportions. **Randomize** gives
-   flow fields and mazes a new seed and the other styles new parameters. The same seed
-   and settings always give the same drawing.
+   flow fields, noise waves and mazes a new seed and the other styles new parameters.
+   The same seed and settings always give the same drawing.
    - **Spirograph**: a wheel rolling inside (or, with *Roll outside the ring*, around)
      a fixed ring. *Ring teeth* and *Wheel teeth* are whole numbers, so the curve
      closes by itself after wheel ÷ gcd(ring, wheel) trips around the ring; the dialog
@@ -286,6 +289,28 @@ request, and load only when **Streets** is first opened.
      or within half the *Line spacing* of another line or of themselves, so they never
      pile up. New lines start one spacing beside finished ones, then from a shuffled
      grid to fill holes. *Step* is the integration step.
+   - **Noise waves**: rows of horizontal sine waves whose height and tightness follow
+     a seeded Perlin noise field, in two colours, after plotter pieces that draw an
+     inverted blue layer and then a red layer over the ridges. The noise is sampled
+     over the area and scaled to 0..1. Each row is one wave across the sheet; its
+     phase is the running integral of the local frequency, so the wave tightens and
+     relaxes without a jump.
+     - The **inverted layer** (blue by default) uses 1 − noise: it swings hardest,
+       up to *Max amplitude* and at *Max frequency*, in the hollows of the noise
+       and lies almost flat at *Base frequency* on the high ground.
+     - The **ridges layer** (red by default) uses the noise itself, but only above
+       *Ridge level* (a share of the noise range), eased in from that level. It is
+       drawn only there, as separate pieces on the same rows, so on the high ground
+       the red waves sit over the flat blue lines and pick out the ridges. *Ridge
+       level* 0 draws it on every row, full width.
+     - *Noise size* is the size of the hills and hollows, *Detail* adds finer
+       octaves, *Rows* sets the row count and *Max amplitude* is in row gaps (above
+       0.5 neighbouring rows cross). Each layer can be turned off and given its own
+       colour. The rows and their tallest waves are fitted inside the margin.
+     The preview shows the real colours. **Add to drawing** keeps each line's
+     colour; plot it as in [Multi-colour drawings](#multi-colour-drawings).
+
+     ![The Generate dialog with Noise waves: blue waves in the hollows, red waves over the ridges](docs/images/noise-waves.png)
    - **Maze**: a perfect maze (recursive backtracker; exactly one route between any two
      cells) of as many *Corridor width* cells as fit. Walls are merged into straight
      runs and the runs chained end to end, so a 47 × 47 maze plots as about 400 lines.
@@ -297,9 +322,40 @@ Lines are generated in a Web Worker, so the dialog stays responsive. The setting
 remembered. The tested parts are `src/noise.ts` (seeded Perlin noise),
 `src/curves.ts` (spirograph and harmonograph), `src/attractor.ts` (Lorenz, the 2D maps,
 presets and random chaotic parameters), `src/flowfield.ts` (streamlines and
-separation), `src/maze.ts` (generation, solving, wall merging) and `src/generate.ts`
+separation), `src/noisewaves.ts` (the noise grid, the waves and both layers), `src/maze.ts` (generation, solving, wall merging) and `src/generate.ts`
 (options, fitting, the pipeline and Randomize). `src/generate-ui.ts` is the dialog
 wiring and loads only when **Generate** is first opened.
+
+### Multi-colour drawings
+
+Strokes can carry a pen colour. Only Generate's **Noise waves** makes coloured strokes
+for now; everything drawn by hand or with the other tools uses the default black pen.
+The canvas, the SVG export (a `stroke` colour on each coloured `polyline`) and the
+JSON file (a `color` on each coloured stroke) keep the colours, and both import them
+back. Drawings saved before colours existed load as before, all in the default pen.
+
+The plotter holds one pen, so a drawing in several colours is plotted one colour at a
+time. When the drawing uses more than one colour, a **Pen** menu appears above **Send
+to Plotter**, listing each colour with its stroke count. The picked colour is drawn
+normally on the sheet and the others are faded. Send, Download G-code (named after
+the colour, e.g. `drawing-blue-1d4ed8.gcode`), the stats and *Show pen-up moves* then
+cover only that colour, and the program starts with a `; pen: blue #1d4ed8` comment.
+**All colours, one pen** plots everything in one go.
+
+![The Pen menu above Send with the blue pen picked: the blue waves are drawn, the red ones faded](docs/images/pen-picker.png)
+
+To plot a two-colour drawing:
+
+1. Set the origin once and load the first pen (for Noise waves, blue).
+2. Pick the first colour in the Pen menu and press **Send to Plotter**.
+3. When it is done, press **Pen up**, swap in the second pen at the same height, and
+   pick the next colour. Do not press **Set origin** or move the paper in between:
+   every job starts and ends at X0 Y0, so the colours line up.
+4. Press **Send to Plotter** again.
+
+Drawings in one colour show no menu and plot exactly as before. The tested parts are
+`src/pens.ts` (colours, the pen list and picking a pen's strokes), the colour handling
+in `src/drawing.ts` and the `pen` argument of `buildJob` in `src/job.ts`.
 
 ### Text
 
@@ -530,4 +586,6 @@ FluidNC, the mock keeps running lines a dropped client already sent.
 ## Not done yet
 
 Limit switches and homing (the config has the steps for adding them), hosting the app
-on the ESP32, multiple pens or widths, colour separation, and SVG curve import.
+on the ESP32, an automatic pen changer (colours are plotted one pen at a time, see
+[Multi-colour drawings](#multi-colour-drawings)), choosing a colour for hand-drawn
+strokes, pen widths, and SVG curve import.
