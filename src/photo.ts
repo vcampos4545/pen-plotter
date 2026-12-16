@@ -48,7 +48,7 @@ export const DEFAULT_PHOTO_OPTIONS: PhotoOptions = {
   style: 'squiggle',
   fit: 'fill',
   tone: { ...DEFAULT_TONE },
-  squiggle: { lines: 80, amplitude: 0.6, frequency: 0.6 },
+  squiggle: { lines: 70, amplitude: 0.55, frequency: 0.8, join: true },
   spiral: { spacing: 2.5, amplitude: 0.6, frequency: 0.5 },
   hatch: { spacing: 1.5, angle: 45, layers: 3 },
   outline: { blur: 2, threshold: 0.35, minLength: 4 },
@@ -93,6 +93,7 @@ export function sanitizePhotoOptions(raw: unknown): PhotoOptions {
       lines: int(sq.lines, d.squiggle.lines, 1, 1000),
       amplitude: num(sq.amplitude, d.squiggle.amplitude, 0, 2),
       frequency: num(sq.frequency, d.squiggle.frequency, 0.05, 5),
+      join: typeof sq.join === 'boolean' ? sq.join : d.squiggle.join,
     },
     spiral: {
       spacing: num(sp.spacing, d.spiral.spacing, 0.3, 50),

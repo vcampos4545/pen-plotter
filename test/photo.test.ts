@@ -13,7 +13,7 @@ import {
   type PhotoOptions,
 } from '../src/photo';
 import { DEFAULT_SETTINGS } from '../src/settings';
-import { adjustTone, DEFAULT_TONE, luminance, sampler } from '../src/tone';
+import { adjustTone, autoTone, DEFAULT_TONE, luminance, sampler } from '../src/tone';
 
 /** Luminance image from f(x, y) in 0..1 (0 black). */
 function image(w: number, h: number, f: (x: number, y: number) => number): Float32Array {
@@ -65,6 +65,42 @@ describe('tone', () => {
   });
 });
 
+describe('auto tone', () => {
+  it('stretches a low-contrast photo to the full range', () => {
+    // A gradient squeezed into 0.4..0.6 luminance.
+    const lum = image(100, 10, (x) => 0.4 + (0.2 * x) / 99);
+    const t = autoTone(lum);
+    expect(t.contrast).toBeGreaterThan(50);
+    const dark = adjustTone(lum, 100, 10, t).values;
+    let lo = 1;
+    let hi = 0;
+    for (const v of dark) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    expect(lo).toBeLessThan(0.05);
+    expect(hi).toBeGreaterThan(0.95);
+    // Still a gradient, not a threshold: the middle stays grey.
+    expect(dark[50]).toBeGreaterThan(0.25);
+    expect(dark[50]).toBeLessThan(0.75);
+  });
+
+  it('balances a dark photo with gamma and keeps slider values and invert', () => {
+    const lum = image(100, 10, (x) => ((x / 99) ** 3));
+    const t = autoTone(lum, true);
+    expect(t.invert).toBe(true);
+    expect(t.gamma).toBeGreaterThan(1);
+    expect(t.gamma).toBeLessThanOrEqual(2);
+    expect(Number.isInteger(t.brightness) && Number.isInteger(t.contrast)).toBe(true);
+    expect(sanitizePhotoOptions({ tone: t }).tone).toEqual(t);
+  });
+
+  it('leaves a flat or empty photo alone', () => {
+    expect(autoTone(image(10, 10, () => 0.5))).toEqual(DEFAULT_TONE);
+    expect(autoTone(new Float32Array(0))).toEqual(DEFAULT_TONE);
+  });
+});
+
 describe('framing', () => {
   it('fill crops a wide photo to the area shape, centred', () => {
     const f = framePhoto(1000, 400, area, 'fill');
@@ -107,6 +143,8 @@ describe('options', () => {
     expect(o.hatch.spacing).toBe(0.3);
     expect(o.tone.gamma).toBe(1);
     expect(o.tone.invert).toBe(true);
+    expect(o.squiggle.join).toBe(true);
+    expect(sanitizePhotoOptions({ squiggle: { join: false } }).squiggle.join).toBe(false);
   });
 });
 
@@ -144,7 +182,13 @@ describe('buildPhoto', () => {
     });
   }
 
-  it('spiral and TSP are a single continuous stroke', () => {
+  it('single line rows (the default), spiral and TSP are a single continuous stroke', () => {
+    expect(DEFAULT_PHOTO_OPTIONS.style).toBe('squiggle');
+    const rows = buildPhoto(input({})).lines;
+    expect(rows).toHaveLength(1);
+    // Row 1 is on the top row, the stroke ends on the bottom one.
+    expect(rows[0][0].y).toBeLessThan(place.y + place.height / DEFAULT_PHOTO_OPTIONS.squiggle.lines);
+    expect(rows[0][rows[0].length - 1].y).toBeGreaterThan(place.y + place.height * (1 - 2 / DEFAULT_PHOTO_OPTIONS.squiggle.lines));
     expect(buildPhoto(input({ style: 'spiral' })).lines).toHaveLength(1);
     expect(buildPhoto(input({ style: 'tsp' })).lines).toHaveLength(1);
   });

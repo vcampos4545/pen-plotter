@@ -175,11 +175,20 @@ and the options).
 2. Pick a **Style** and **Framing**. **Crop to fill** cuts the photo to the shape of
    the drawable area so the lines fill the sheet; **Fit whole photo** keeps all of it
    and leaves margins. The thumbnail shows the photo as the generator sees it.
-3. Adjust **Brightness**, **Contrast** and **Gamma** (above 1 lightens mid-tones), or
-   tick **Invert**. Then tune the style:
-   - **Squiggle lines**: rows across the sheet whose wave grows taller and tighter
-     where the photo is darker. *Rows*, *Max amplitude* (× the row gap; 0.5 lets
-     neighbouring rows touch) and *Frequency* (waves per mm at full black).
+3. Each new photo gets **auto levels**: the darkest and lightest 1% of its pixels are
+   stretched to black and white, and a gentle **Gamma** moves the median toward
+   mid-grey. The result lands on the sliders, so **Brightness**, **Contrast** and
+   **Gamma** (above 1 lightens mid-tones) can still be adjusted by hand, and **Auto**
+   sets them from the photo again. Tick **Invert** for a negative. Then tune the style:
+   - **Single line (Ink Bot)**, the default: the whole photo as one continuous line,
+     like the Ink Bot drawing robot. It runs row by row as a sine wave whose
+     amplitude and frequency grow with darkness: white is a straight line, mid-tones
+     a low, long wave, black a tall, tight one. Phase is integrated along the row, so
+     the wave never kinks when the tone changes. Each row ends at the edge of the
+     picture and a short vertical connector there leads into the next row, running
+     the other way, so the pen goes down once and up once. *One continuous line*
+     (untick to lift the pen between rows), *Rows*, *Max amplitude* (× the row gap;
+     0.5 lets neighbouring rows touch) and *Frequency* (waves per mm at full black).
    - **Spiral**: one line from the centre out to the largest circle that fits, with a
      radial wobble in dark areas. The pen never lifts. *Ring spacing*, *Max amplitude*
      (× spacing) and *Frequency*.
@@ -201,8 +210,8 @@ and the options).
 Lines are generated in a Web Worker, so the dialog stays responsive while TSP runs.
 The photo is scaled to at most 640 pixels on its longer side for processing. The
 settings are remembered; the photo is not. The tested parts are `src/tone.ts`
-(luminance, tone adjustments, sampling), `src/photo-styles.ts` (squiggle, spiral,
-hatching), `src/edges.ts` (edge detection and tracing), `src/stipple.ts` (stippling,
+(luminance, tone adjustments, auto levels, sampling), `src/photo-styles.ts` (wave rows,
+spiral, hatching), `src/edges.ts` (edge detection and tracing), `src/stipple.ts` (stippling,
 tour and line ordering) and `src/photo.ts` (framing, options, the pipeline and the
 estimate). `src/photo-ui.ts` is the dialog wiring and loads only when **Photo** is
 first opened.

@@ -11,7 +11,7 @@ import {
 } from './photo';
 import type { PhotoReply, PhotoRequest } from './photo-worker';
 import type { Settings } from './settings';
-import { adjustTone, luminance } from './tone';
+import { adjustTone, autoTone, luminance } from './tone';
 import { CanvasView } from './view';
 
 // DOM wiring for the Photo dialog: load an image, adjust it, pick a style and
@@ -106,6 +106,7 @@ async function loadFile(file: File): Promise<void> {
   result = undefined;
   $('photo-empty').hidden = true;
   $('photo-name').textContent = `${file.name} · ${bitmap.width} × ${bitmap.height} px`;
+  applyAutoTone();
   regenerate();
 }
 
@@ -126,6 +127,14 @@ function ensureFrame(): boolean {
   frame = f;
   frameKey = key;
   return true;
+}
+
+/** Set the tone sliders from the framed photo's histogram; they stay editable afterwards. */
+function applyAutoTone(): void {
+  if (!ensureFrame()) return;
+  options = { ...options, tone: autoTone(lum!, options.tone.invert) };
+  save();
+  fillForm();
 }
 
 /** Show the photo as the generator sees it: cropped, toned, greyscale. */
@@ -301,6 +310,11 @@ function wire(): void {
   });
   // Show the clamped values once editing a field is done.
   form.addEventListener('change', fillForm);
+
+  $('photo-auto-tone').addEventListener('click', () => {
+    applyAutoTone();
+    regenerate();
+  });
 
   const file = $<HTMLInputElement>('photo-file');
   const choose = () => file.click();

@@ -206,7 +206,7 @@
           <form id="photo-form" class="settings">
             <label for="photo-style">Style</label>
             <select id="photo-style" name="style">
-              <option value="squiggle">Squiggle lines</option>
+              <option value="squiggle">Single line (Ink Bot)</option>
               <option value="spiral">Spiral</option>
               <option value="hatch">Hatching</option>
               <option value="outline">Outline</option>
@@ -219,6 +219,8 @@
             </select>
 
             <h3>Tone</h3>
+            <span title="Set on every new photo: stretch its levels to black and white and balance the mid-tones">Auto levels</span>
+            <button type="button" id="photo-auto-tone">Auto</button>
             <label for="photo-brightness">Brightness <output id="photo-brightness-out"></output></label>
             <input type="range" id="photo-brightness" name="tone.brightness" min="-100" max="100" step="1" />
             <label for="photo-contrast">Contrast <output id="photo-contrast-out"></output></label>
@@ -229,7 +231,9 @@
             <input type="checkbox" id="photo-invert" name="tone.invert" />
 
             <fieldset class="photo-style" data-style="squiggle">
-              <h3>Squiggle</h3>
+              <h3>Wave rows</h3>
+              <label for="photo-sq-join" title="Join the rows at the sheet edge so the pen goes down once. Untick for separate rows.">One continuous line</label>
+              <input type="checkbox" id="photo-sq-join" name="squiggle.join" />
               <label for="photo-sq-lines">Rows</label>
               <input type="number" id="photo-sq-lines" name="squiggle.lines" min="1" max="1000" step="1" />
               <label for="photo-sq-amp" title="Peak height at full black. 0.5 lets neighbouring rows touch.">Max amplitude (× row gap)</label>
