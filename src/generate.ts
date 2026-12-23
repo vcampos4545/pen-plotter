@@ -1,18 +1,19 @@
 import { lorenz, mapCurve, randomMapParams, type LorenzOptions, type MapKind, type MapOptions } from './attractor';
 import { harmonograph, spirograph, spirographLoops, type HarmonographOptions, type SpirographOptions } from './curves';
-import { flowField, type FlowOptions } from './flowfield';
+import { DEFAULT_FLOW_STEP, flowField, type FlowOptions } from './flowfield';
 import { clampPoint, type Polyline, type Rect } from './geometry';
 import { generateMaze, mazeLayout, mazeSolution, mazeWalls } from './maze';
+import { cellBorder, cellSeed, gridCells, MAX_GRID, MIN_CELL, NOISE_CELL_STYLES, noiseCell, type NoiseCellStyle, type NoiseGridOptions } from './noisegrid';
 import { noiseWaves, type NoiseWavesOptions } from './noisewaves';
 import { normalizeColor } from './pens';
 import { dedupe, simplifyRDP } from './simplify';
 import { orderLines } from './stipple';
 
 // Math art: spirographs, harmonographs, strange attractors, flow fields,
-// noise waves and mazes, as pen strokes in paper mm inside the drawable area.
+// noise waves, noise grids and mazes, as pen strokes in paper mm inside the drawable area.
 
-export type GenStyle = 'spirograph' | 'harmonograph' | 'lorenz' | 'clifford' | 'dejong' | 'flow' | 'noisewaves' | 'maze';
-export const GEN_STYLES: GenStyle[] = ['spirograph', 'harmonograph', 'lorenz', 'clifford', 'dejong', 'flow', 'noisewaves', 'maze'];
+export type GenStyle = 'spirograph' | 'harmonograph' | 'lorenz' | 'clifford' | 'dejong' | 'flow' | 'noisewaves' | 'noisegrid' | 'maze';
+export const GEN_STYLES: GenStyle[] = ['spirograph', 'harmonograph', 'lorenz', 'clifford', 'dejong', 'flow', 'noisewaves', 'noisegrid', 'maze'];
 
 export interface MazeOptions {
   seed: number;
@@ -33,6 +34,7 @@ export interface GenerateOptions {
   dejong: MapOptions;
   flow: FlowOptions;
   noisewaves: NoiseWavesOptions;
+  noisegrid: NoiseGridOptions;
   maze: MazeOptions;
 }
 
@@ -44,7 +46,7 @@ export const DEFAULT_GENERATE_OPTIONS: GenerateOptions = {
   lorenz: { sigma: 10, rho: 28, beta: 8 / 3, steps: 10_000, yaw: 0, pitch: 0 },
   clifford: { a: -1.4, b: 1.6, c: 1.0, d: 0.7, density: 30 },
   dejong: { a: 1.4, b: -2.3, c: 2.4, d: -2.1, density: 30 },
-  flow: { seed: 1, scale: 120, curl: 1, spacing: 4, step: 0.5, maxLength: 400, minLength: 8 },
+  flow: { seed: 1, scale: 120, curl: 1, spacing: 4, step: DEFAULT_FLOW_STEP, maxLength: 400, minLength: 8 },
   noisewaves: {
     seed: 1,
     scale: 40,
@@ -61,6 +63,28 @@ export const DEFAULT_GENERATE_OPTIONS: GenerateOptions = {
     ridgesColor: '#dc2626',
     ridgeShift: 0.5,
   },
+  noisegrid: {
+    seed: 1,
+    cols: 3,
+    rows: 4,
+    gap: 10,
+    cell: 'graph',
+    border: false,
+    scale: 30,
+    octaves: 2,
+    lines: 40,
+    height: 10,
+    waveRows: 80,
+    amplitude: 3,
+    contours: 4,
+    ripple: 0.2,
+    inverted: true,
+    invertedColor: '#1d4ed8',
+    ridges: true,
+    ridgesColor: '#dc2626',
+    curl: 1,
+    spacing: 2.5,
+  },
   maze: { seed: 1, cell: 8, solution: false },
 };
 
@@ -71,7 +95,7 @@ const SIMPLIFY = 0.03;
  * under a fine pen's width, keeps their point count plottable.
  */
 const NOISE_WAVES_SIMPLIFY = 0.1;
-/** Preview pen width for noise waves, mm: a fine plotting pen. */
+/** Preview pen width for noise waves and noise grids, mm: a fine plotting pen. */
 const NOISE_WAVES_PEN = 0.3;
 /** Seeds are whole numbers in this range. */
 export const MAX_SEED = 999_999;
@@ -93,6 +117,7 @@ export function sanitizeGenerateOptions(raw: unknown): GenerateOptions {
   const lz = part('lorenz');
   const fl = part('flow');
   const mz = part('maze');
+  const ng = part('noisegrid');
   // Noise waves saved before contours existed used a different look; start those from the defaults.
   const nwSaved = part('noisewaves');
   const nw: Record<string, unknown> = 'contours' in nwSaved ? nwSaved : {};
@@ -161,6 +186,28 @@ export function sanitizeGenerateOptions(raw: unknown): GenerateOptions {
       ridgesColor: normalizeColor(nw.ridgesColor) ?? d.noisewaves.ridgesColor,
       ridgeShift: num(nw.ridgeShift, d.noisewaves.ridgeShift, 0, 1),
     },
+    noisegrid: {
+      seed: int(ng.seed, d.noisegrid.seed, 0, MAX_SEED),
+      cols: int(ng.cols, d.noisegrid.cols, 1, MAX_GRID),
+      rows: int(ng.rows, d.noisegrid.rows, 1, MAX_GRID),
+      gap: num(ng.gap, d.noisegrid.gap, 0, 200),
+      cell: NOISE_CELL_STYLES.includes(ng.cell as NoiseCellStyle) ? (ng.cell as NoiseCellStyle) : d.noisegrid.cell,
+      border: bool(ng.border, d.noisegrid.border),
+      scale: num(ng.scale, d.noisegrid.scale, 2, 2000),
+      octaves: int(ng.octaves, d.noisegrid.octaves, 1, 4),
+      lines: int(ng.lines, d.noisegrid.lines, 2, 300),
+      height: num(ng.height, d.noisegrid.height, 0, 100),
+      waveRows: int(ng.waveRows, d.noisegrid.waveRows, 2, 500),
+      amplitude: num(ng.amplitude, d.noisegrid.amplitude, 0, 20),
+      contours: num(ng.contours, d.noisegrid.contours, 0, 40),
+      ripple: num(ng.ripple, d.noisegrid.ripple, 0, 5),
+      inverted: bool(ng.inverted, d.noisegrid.inverted),
+      invertedColor: normalizeColor(ng.invertedColor) ?? d.noisegrid.invertedColor,
+      ridges: bool(ng.ridges, d.noisegrid.ridges),
+      ridgesColor: normalizeColor(ng.ridgesColor) ?? d.noisegrid.ridgesColor,
+      curl: num(ng.curl, d.noisegrid.curl, 0, 10),
+      spacing: num(ng.spacing, d.noisegrid.spacing, 0.5, 50),
+    },
     maze: {
       seed: int(mz.seed, d.maze.seed, 0, MAX_SEED),
       cell: num(mz.cell, d.maze.cell, 1, 100),
@@ -226,6 +273,42 @@ export interface GenerateResult {
   notes: string[];
 }
 
+/** Every cell of a noise grid, numbered so the planner finishes one cell before the next. */
+function buildNoiseGrid(box: Rect, o: NoiseGridOptions): GenerateResult {
+  const cells = gridCells(box, o.cols, o.rows, o.gap);
+  if (cells.length === 0) {
+    return { lines: [], notes: [`The cells would be smaller than ${MIN_CELL} mm. Use fewer cells or a smaller gap.`] };
+  }
+  const waves = o.cell === 'waves';
+  if (waves && !o.inverted && !o.ridges) return { lines: [], notes: ['Both layers are off. Turn on at least one.'] };
+  const lines: Polyline[] = [];
+  const rowOf: number[] = [];
+  const colors: string[] = [];
+  // Rows count up through the whole grid, so each cell starts after the last row of the one before.
+  let next = 0;
+  let empty = 0;
+  for (const { col, row, rect } of cells) {
+    const drawn = noiseCell(rect, o, cellSeed(o.seed, col, row), DEFAULT_GENERATE_OPTIONS.noisewaves).flatMap((l) =>
+      finish([l.line], rect, waves ? NOISE_WAVES_SIMPLIFY : SIMPLIFY).map((line) => ({ ...l, line })),
+    );
+    if (drawn.length === 0) empty++;
+    if (o.border) drawn.unshift({ line: cellBorder(rect), row: -1, color: o.inverted ? o.invertedColor : o.ridgesColor });
+    const first = next;
+    for (const l of drawn) {
+      const index = first + l.row + 1;
+      lines.push(l.line);
+      rowOf.push(index);
+      if (waves) colors.push(l.color!);
+      next = Math.max(next, index + 1);
+    }
+  }
+  const { rect } = cells[0];
+  const notes = [`${o.cols} × ${o.rows} cells of ${(rect.maxX - rect.minX).toFixed(1)} × ${(rect.maxY - rect.minY).toFixed(1)} mm.`];
+  if (empty > 0) notes.push(`${empty} cell${empty === 1 ? ' is' : 's are'} empty: no line fits. Use closer lines or bigger cells.`);
+  if (waves && o.inverted && o.ridges) notes.push('Two layers: plot them with one pen each.');
+  return { lines, rowOf, notes, penWidth: NOISE_WAVES_PEN, ...(waves ? { colors } : {}) };
+}
+
 export function buildGenerate(area: Rect, o: GenerateOptions): GenerateResult {
   const box = sizedArea(area, o.size);
   const notes: string[] = [];
@@ -279,6 +362,8 @@ export function buildGenerate(area: Rect, o: GenerateOptions): GenerateResult {
       // Draw the preview about as fine as a fine pen on these close rows, so it shows their tone.
       return { lines, colors, rowOf, notes, penWidth: Math.min(NOISE_WAVES_PEN, waves.gap / 3) };
     }
+    case 'noisegrid':
+      return buildNoiseGrid(box, o.noisegrid);
     case 'maze': {
       const layout = mazeLayout(box, o.maze.cell);
       if (layout.cols < 2 || layout.rows < 2) {
@@ -340,6 +425,9 @@ export function randomizeOptions(o: GenerateOptions, rand: () => number): Genera
       break;
     case 'noisewaves':
       next.noisewaves = { ...o.noisewaves, seed: whole(0, MAX_SEED) };
+      break;
+    case 'noisegrid':
+      next.noisegrid = { ...o.noisegrid, seed: whole(0, MAX_SEED) };
       break;
     case 'maze':
       next.maze = { ...o.maze, seed: whole(0, MAX_SEED) };

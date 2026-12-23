@@ -190,6 +190,7 @@ function fillForm(): void {
     $<HTMLSelectElement>(`gen-${kind}-preset`).value = match < 0 ? '' : String(match);
   }
   for (const fs of Array.from(form.querySelectorAll<HTMLFieldSetElement>('fieldset.gen-style'))) fs.hidden = fs.dataset.style !== options.style;
+  for (const fs of Array.from(form.querySelectorAll<HTMLFieldSetElement>('fieldset.gen-cell'))) fs.hidden = !fs.dataset.cell!.split(' ').includes(options.noisegrid.cell);
 }
 
 function fillPresets(): void {
@@ -219,8 +220,10 @@ function wire(): void {
   form.addEventListener('input', (e) => {
     // Preset menus have no name and apply themselves on change.
     if (!(e.target as HTMLInputElement).name) return;
-    const styleChanged = readForm().style !== options.style;
-    options = readForm();
+    const next = readForm();
+    // Changing either shows other fields.
+    const styleChanged = next.style !== options.style || next.noisegrid.cell !== options.noisegrid.cell;
+    options = next;
     save();
     $('gen-size-out').textContent = `${Math.round(options.size)} %`;
     if (styleChanged) fillForm();

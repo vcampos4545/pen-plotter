@@ -27,6 +27,8 @@ export interface FlowOptions {
 
 /** Lines stop when this fraction of `spacing` from another line. */
 export const FLOW_STOP = 0.5;
+/** Default integration step, mm. */
+export const DEFAULT_FLOW_STEP = 0.5;
 
 /** Direction of the field at a point, radians. */
 export function flowAngle(o: Pick<FlowOptions, 'seed' | 'scale' | 'curl'>): (x: number, y: number) => number {
