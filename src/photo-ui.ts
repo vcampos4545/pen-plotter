@@ -28,7 +28,7 @@ export interface PhotoHost {
   /** The current drawing, shown under the preview. */
   strokes(): Polyline[];
   /** Adds the lines as one undo step; `colors`, when given, is each line's pen colour. */
-  insert(lines: Polyline[], colors?: string[]): void;
+  insert(lines: Polyline[], colors?: string[], rowOf?: Array<number | undefined>): void;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -371,7 +371,7 @@ function wire(): void {
 
   $('photo-insert').addEventListener('click', () => {
     if (busy || !result || result.lines.length === 0) return;
-    host.insert(result.lines, result.colors);
+    host.insert(result.lines, result.colors, result.rowOf);
     dialog.close();
   });
   $('photo-cancel').addEventListener('click', () => dialog.close());

@@ -3,6 +3,19 @@ import { dist, type Point, type Polyline } from './geometry';
 // Path planning: merge touching strokes, then order and orient them so the pen
 // travels as little as possible while lifted. The tour starts at `origin` and
 // returns there, matching the generated G-code.
+//
+// Strokes tagged as rows skip all of that: they are drawn row by row in the
+// order the generator gave them, and only each row's direction is chosen.
+
+/**
+ * Marks a stroke as part of a row in a drawing made of ordered rows. Rows with
+ * the same `group` are drawn in ascending `index`. A row broken into several
+ * strokes lists them in order along the row, all pointing the same way.
+ */
+export interface RowTag {
+  group: string;
+  index: number;
+}
 
 export interface PlanOptions {
   origin?: Point;
@@ -10,6 +23,8 @@ export interface PlanOptions {
   mergeTolerance?: number;
   /** Wall-clock budget for the 2-opt improvement pass, in ms. */
   timeLimitMs?: number;
+  /** Row of each input stroke, parallel to the input. Untagged strokes are ordered freely. */
+  rows?: ReadonlyArray<RowTag | undefined>;
 }
 
 export interface PlanResult {
@@ -230,21 +245,105 @@ export function twoOpt(
   return { strokes: out, timedOut };
 }
 
-/** Full planning pass: merge -> greedy nearest neighbor -> 2-opt (time capped). */
+/**
+ * Collect tagged strokes into rows in drawing order: groups by first
+ * appearance, then rows by index. Strokes of one row keep their input order.
+ */
+export function groupRows(strokes: Polyline[], tags: readonly RowTag[]): Polyline[][] {
+  const groups = new Map<string, Map<number, Polyline[]>>();
+  strokes.forEach((s, i) => {
+    const { group, index } = tags[i];
+    let rows = groups.get(group);
+    if (!rows) groups.set(group, (rows = new Map()));
+    const row = rows.get(index);
+    if (row) row.push(s);
+    else rows.set(index, [s]);
+  });
+  return [...groups.values()].flatMap((rows) => [...rows].sort((a, b) => a[0] - b[0]).map(([, row]) => row));
+}
+
+/**
+ * Draw `rows` in the given order, from `start` and ending with a move to `end`,
+ * picking each row's direction so the total pen-up travel is as short as that
+ * order allows. Reversing a row reverses its strokes and their order.
+ */
+export function orientRows(rows: Polyline[][], start: Point, end: Point): Polyline[] {
+  const n = rows.length;
+  if (n === 0) return [];
+  // Where the pen enters and leaves row k, forward (0) or reversed (1).
+  const enter = (k: number, dir: number): Point => {
+    const row = rows[k];
+    const last = row[row.length - 1];
+    return dir === 0 ? row[0][0] : last[last.length - 1];
+  };
+  const leave = (k: number, dir: number) => enter(k, 1 - dir);
+  // Shortest travel into each direction of row k, and the direction before it.
+  const from: Array<[number, number]> = [];
+  let cost = [dist(start, enter(0, 0)), dist(start, enter(0, 1))];
+  for (let k = 1; k < n; k++) {
+    const via = [0, 1].map((dir) => [0, 1].map((prev) => cost[prev] + dist(leave(k - 1, prev), enter(k, dir))));
+    const pick = via.map(([a, b]) => (b < a ? 1 : 0));
+    from.push([pick[0], pick[1]]);
+    cost = via.map((v, dir) => v[pick[dir]]);
+  }
+  let dir = cost[1] + dist(leave(n - 1, 1), end) < cost[0] + dist(leave(n - 1, 0), end) ? 1 : 0;
+  const out: Polyline[][] = new Array(n);
+  for (let k = n - 1; k >= 0; k--) {
+    out[k] = dir === 0 ? rows[k] : rows[k].map((s) => s.slice().reverse()).reverse();
+    if (k > 0) dir = from[k - 1][dir];
+  }
+  return out.flat();
+}
+
+/** Join each stroke to the one before it when the pen is already there. Never reorders. */
+export function joinConsecutive(strokes: Polyline[], tolerance: number): Polyline[] {
+  const out: Polyline[] = [];
+  for (const s of strokes) {
+    const prev = out[out.length - 1];
+    if (prev && tolerance > 0 && dist(prev[prev.length - 1], s[0]) <= tolerance) {
+      for (let k = 1; k < s.length; k++) prev.push(s[k]);
+    } else {
+      out.push(s.slice());
+    }
+  }
+  return out;
+}
+
+/**
+ * Full planning pass. Free strokes: merge -> greedy nearest neighbor -> 2-opt
+ * (time capped). Row strokes follow, in row order.
+ */
 export function planStrokes(input: Polyline[], options: PlanOptions = {}): PlanResult {
   const origin = options.origin ?? ORIGIN;
   const started = now();
   const strokes = input.filter((s) => s.length > 0);
-  const merged = mergeStrokes(strokes, options.mergeTolerance ?? 0.05);
+  const tolerance = options.mergeTolerance ?? 0.05;
+  const free: Polyline[] = [];
+  const inRows: Polyline[] = [];
+  const tags: RowTag[] = [];
+  input.forEach((s, i) => {
+    if (s.length === 0) return;
+    const tag = options.rows?.[i];
+    if (tag) {
+      inRows.push(s);
+      tags.push(tag);
+    } else {
+      free.push(s);
+    }
+  });
+  const merged = mergeStrokes(free, tolerance);
   const greedy = greedyOrder(merged, origin);
   const { strokes: optimized, timedOut } = twoOpt(greedy, origin, started + (options.timeLimitMs ?? 1000));
+  const last = optimized[optimized.length - 1];
+  const rows = joinConsecutive(orientRows(groupRows(inRows, tags), last ? last[last.length - 1] : origin, origin), tolerance);
+  const planned = [...optimized, ...rows];
   return {
-    strokes: optimized,
+    strokes: planned,
     travelBefore: penUpDistance(strokes, origin),
-    travelAfter: penUpDistance(optimized, origin),
-    drawLength: drawDistance(optimized),
+    travelAfter: penUpDistance(planned, origin),
+    drawLength: drawDistance(planned),
     inputCount: strokes.length,
-    mergedCount: merged.length,
+    mergedCount: planned.length,
     timedOut,
     elapsedMs: now() - started,
   };

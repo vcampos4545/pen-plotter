@@ -1,10 +1,10 @@
 import { FluidNCConnection, type ConnState } from './connection';
-import { Drawing, fromJSON, fromSVG, loadDrawing, newId, saveDrawing, toJSON, toSVG, type StrokeKind } from './drawing';
+import { Drawing, fromJSON, fromSVG, loadDrawing, newId, saveDrawing, strokesFromLines, toJSON, toSVG, type StrokeKind } from './drawing';
 import { clampPoint, dist, distToPolyline, drawableRect, type Point, type Polyline } from './geometry';
 import { fmt, fromMachine } from './gcode';
 import { buildJob, type Job } from './job';
 import { describeOrigin, OriginSetter, type OriginProgress } from './origin';
-import { colorName, listPens, normalizeColor, penLabel } from './pens';
+import { colorName, listPens, penLabel } from './pens';
 import { workPosition, type Axes, type StatusReport } from './protocol';
 import {
   DEFAULT_SETTINGS,
@@ -293,13 +293,13 @@ function renderStats(): void {
     return;
   }
   const p = job.plan;
-  const saved = p.travelBefore > 0 ? Math.round((1 - p.travelAfter / p.travelBefore) * 100) : 0;
+  const change = p.travelBefore > 0 ? Math.round((p.travelAfter / p.travelBefore - 1) * 100) : 0;
   const rows: Array<[string, string]> = [
     ['Strokes', `${p.inputCount} → ${p.mergedCount} after merging`],
     ['Points', String(job.pointCount)],
     ['Pen-down length', mm(p.drawLength)],
     ['Pen-up travel, as drawn', mm(p.travelBefore)],
-    ['Pen-up travel, optimized', `${mm(p.travelAfter)} (−${saved}%)`],
+    ['Pen-up travel, optimized', `${mm(p.travelAfter)} (${change > 0 ? '+' : '−'}${Math.abs(change)}%)`],
     ['G-code lines', String(job.gcode.length)],
     ['Estimated time', duration(job.estimatedSeconds)],
   ];
@@ -677,13 +677,8 @@ const sheetHost = {
   }),
   machine: () => settings,
   strokes: () => drawing.strokes.map((s) => s.points),
-  insert: (lines: Polyline[], colors?: string[]) =>
-    drawing.addMany(
-      lines.map((points, i) => {
-        const color = normalizeColor(colors?.[i]);
-        return { id: newId(), kind: 'freehand', points, ...(color ? { color } : {}) };
-      }),
-    ),
+  insert: (lines: Polyline[], colors?: string[], rowOf?: Array<number | undefined>) =>
+    drawing.addMany(strokesFromLines(lines, colors, rowOf)),
 };
 
 $('topo-btn').addEventListener('click', async () => {
@@ -795,7 +790,7 @@ const FIELDS: Array<Field | string> = [
   'Pen and motion',
   { key: 'penUpZ', label: 'Pen up Z', type: 'number', step: 0.1 },
   { key: 'penDownZ', label: 'Pen down Z', type: 'number', step: 0.1 },
-  { key: 'penDwell', label: 'Dwell after pen move (s)', type: 'number', step: 0.05 },
+  { key: 'penDwell', label: 'Dwell after pen move (s)', type: 'number', step: 0.01 },
   { key: 'drawFeed', label: 'Draw feed (mm/min)', type: 'number', step: 100 },
   { key: 'travelFeed', label: 'Travel feed (mm/min)', type: 'number', step: 100 },
   { key: 'travelUseG1', label: 'Pen-up moves as G1 at travel feed', type: 'checkbox' },

@@ -181,6 +181,20 @@ export function clipLine(origin: Point, dir: Point, place: Placement): [number, 
   return t1 > t0 ? [t0, t1] : undefined;
 }
 
+/**
+ * Split hatch lines into the horizontal ones, sorted into rows from the top,
+ * and the rest. The turns differ by less than a half turn, so at most one layer
+ * is horizontal. Lines of a row keep their order along it.
+ */
+export function hatchRows(lines: Polyline[]): { rows: Polyline[]; rowOf: number[]; rest: Polyline[] } {
+  const EPS = 1e-6;
+  const level = (l: Polyline) => Math.abs(l[0].y - l[1].y) < EPS;
+  const rows = lines.filter(level).sort((a, b) => (Math.abs(a[0].y - b[0].y) < EPS ? 0 : a[0].y - b[0].y));
+  let row = 0;
+  const rowOf = rows.map((l, i) => (i > 0 && l[0].y - rows[i - 1][0].y >= EPS ? ++row : row));
+  return { rows, rowOf, rest: lines.filter((l) => !level(l)) };
+}
+
 /** Parallel lines in light areas, crossed by more directions as the photo gets darker. */
 export function hatch(grid: ToneGrid, place: Placement, o: HatchOptions): Polyline[] {
   const spacing = Math.max(0.1, o.spacing);

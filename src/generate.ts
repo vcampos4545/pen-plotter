@@ -218,6 +218,8 @@ export interface GenerateResult {
   lines: Polyline[];
   /** Pen colour of each line, when the style draws in more than one. Same length as `lines`. */
   colors?: string[];
+  /** Row of each line, for a style drawn as ordered rows from the top. Same length as `lines`. */
+  rowOf?: number[];
   /** Pen width the preview should draw with, mm, when the lines are too close for the usual one. */
   penWidth?: number;
   /** Things worth telling the user about this result, e.g. a cap that was hit. */
@@ -259,16 +261,23 @@ export function buildGenerate(area: Rect, o: GenerateOptions): GenerateResult {
         return { lines: [], notes };
       }
       const waves = noiseWaves(box, nw);
-      const inverted = finish(waves.inverted, area, NOISE_WAVES_SIMPLIFY);
-      const ridges = finish(waves.ridges, area, NOISE_WAVES_SIMPLIFY);
-      const lines = [...inverted, ...ridges];
+      // Finished one by one so a dropped line cannot shift the row numbers. Both
+      // layers share one sweep: plotted with one pen, row i of the inverted layer
+      // is followed by row i of the ridges layer.
+      const layer = (rows: Polyline[], offset: number) =>
+        rows.flatMap((l, i) => finish([l], area, NOISE_WAVES_SIMPLIFY).map((line) => ({ line, row: 2 * i + offset })));
+      const inverted = layer(waves.inverted, 0);
+      const ridges = layer(waves.ridges, 1);
+      const all = [...inverted, ...ridges];
+      const lines = all.map((l) => l.line);
+      const rowOf = all.map((l) => l.row);
       const colors = [...inverted.map(() => nw.invertedColor), ...ridges.map(() => nw.ridgesColor)];
       notes.push(`Row gap ${waves.gap.toFixed(2)} mm.`);
       if (nw.inverted && nw.ridges) {
         notes.push(`Inverted layer: ${inverted.length} lines. Ridges layer: ${ridges.length} lines. Plot them with one pen each.`);
       }
       // Draw the preview about as fine as a fine pen on these close rows, so it shows their tone.
-      return { lines, colors, notes, penWidth: Math.min(NOISE_WAVES_PEN, waves.gap / 3) };
+      return { lines, colors, rowOf, notes, penWidth: Math.min(NOISE_WAVES_PEN, waves.gap / 3) };
     }
     case 'maze': {
       const layout = mazeLayout(box, o.maze.cell);

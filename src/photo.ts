@@ -2,7 +2,7 @@ import { detectEdges, traceEdges } from './edges';
 import { estimateSeconds } from './gcode';
 import { clampPoint, dist, polylineLength, type Polyline, type Rect } from './geometry';
 import { isLightInk, normalizeColor } from './pens';
-import { hatch, spiral, squiggle, type HatchOptions, type SpiralOptions, type SquiggleOptions } from './photo-styles';
+import { hatch, hatchRows, spiral, squiggle, type HatchOptions, type SpiralOptions, type SquiggleOptions } from './photo-styles';
 import type { Settings } from './settings';
 import { dedupe, simplifyRDP } from './simplify';
 import { orderLines, stipple, tspPath } from './stipple';
@@ -248,6 +248,8 @@ export interface PhotoResult {
   lines: Polyline[];
   /** Pen colour of each line, for the styles that draw in more than one ink. Same length as `lines`. */
   colors?: string[];
+  /** Row of each line drawn as part of ordered rows from the top; undefined for free lines. Same length as `lines`. */
+  rowOf?: Array<number | undefined>;
   /** True when TSP ran out of its time budget before the tour stopped improving. */
   timedOut: boolean;
   /** Outline edges dropped for being shorter than minLength. */
@@ -336,18 +338,25 @@ export function buildPhoto(input: PhotoInput): PhotoResult {
   const { options: o, place } = input;
   const grid = adjustTone(input.luminance, input.width, input.height, o.tone);
   let lines: Polyline[] = [];
+  let rowOf: Array<number | undefined> | undefined;
   let timedOut = false;
   let dropped = 0;
   switch (o.style) {
     case 'squiggle':
       lines = squiggle(grid, place, o.squiggle);
+      // Joined rows are one line already.
+      if (!o.squiggle.join) rowOf = lines.map((_, r) => r);
       break;
     case 'spiral':
       lines = spiral(grid, place, o.spiral);
       break;
-    case 'hatch':
-      lines = orderLines(hatch(grid, place, o.hatch), place);
+    case 'hatch': {
+      const h = hatchRows(hatch(grid, place, o.hatch));
+      const rest = orderLines(h.rest, place);
+      lines = [...h.rows, ...rest];
+      if (h.rows.length > 0) rowOf = [...h.rowOf, ...rest.map(() => undefined)];
       break;
+    }
     case 'outline':
       ({ lines, dropped } = outline(grid, place, o.outline));
       lines = orderLines(lines, place);
@@ -360,7 +369,10 @@ export function buildPhoto(input: PhotoInput): PhotoResult {
       return { lines: r.lines, colors: r.colors, timedOut: r.timedOut, dropped: 0 };
     }
   }
-  return { lines: finish(lines, input.area), timedOut, dropped };
+  if (!rowOf) return { lines: finish(lines, input.area), timedOut, dropped };
+  // Finished one by one so a dropped line cannot shift the row numbers.
+  const finished = lines.flatMap((l, i) => finish([l], input.area).map((line) => ({ line, row: rowOf[i] })));
+  return { lines: finished.map((f) => f.line), rowOf: finished.map((f) => f.row), timedOut, dropped };
 }
 
 export interface PhotoEstimate {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyResponse, isControlMessage, LineAssembler, parseStatus, workPosition } from '../src/protocol';
-import { sanitizeSettings, websocketUrl, DEFAULT_SETTINGS } from '../src/settings';
+import { DEFAULT_SETTINGS, loadSettings, sanitizeSettings, saveSettings, websocketUrl, type Settings } from '../src/settings';
 
 describe('LineAssembler', () => {
   it('splits coalesced frames and joins partial lines', () => {
@@ -63,5 +63,35 @@ describe('settings', () => {
     expect(s.host).toBe('myplotter.local');
     expect(s.penDwell).toBe(0.3);
     expect(s.path).toBe('/x');
+  });
+
+  const stored = (value: unknown) => ({ getItem: () => JSON.stringify(value) });
+  const saved = (settings: Settings) => {
+    let text = '';
+    saveSettings(settings, { setItem: (_key: string, v: string) => (text = v) });
+    return { getItem: () => text };
+  };
+
+  it('moves saved old defaults to the new ones and keeps everything else', () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ maxInFlight: 16, penDwell: 0.06 });
+    // What every browser holds from before settings had a version.
+    const old = { ...DEFAULT_SETTINGS, host: '192.168.1.50', drawFeed: 2500, maxInFlight: 4, penDwell: 0.15 };
+    expect(loadSettings(stored(old))).toEqual({ ...old, maxInFlight: 16, penDwell: 0.06 });
+  });
+
+  it('keeps saved values the user changed, each on its own', () => {
+    expect(loadSettings(stored({ ...DEFAULT_SETTINGS, maxInFlight: 8, penDwell: 0.15 }))).toMatchObject({ maxInFlight: 8, penDwell: 0.06 });
+    expect(loadSettings(stored({ ...DEFAULT_SETTINGS, maxInFlight: 4, penDwell: 0.3 }))).toMatchObject({ maxInFlight: 16, penDwell: 0.3 });
+  });
+
+  it('migrates once: old default values chosen afterwards are kept', () => {
+    const chosen = { ...DEFAULT_SETTINGS, maxInFlight: 4, penDwell: 0.15 };
+    expect(loadSettings(saved(chosen))).toEqual(chosen);
+  });
+
+  it('falls back to defaults with nothing or junk in storage', () => {
+    expect(loadSettings({ getItem: () => null })).toEqual(DEFAULT_SETTINGS);
+    expect(loadSettings({ getItem: () => 'not json' })).toEqual(DEFAULT_SETTINGS);
+    expect(loadSettings(stored(7))).toEqual(DEFAULT_SETTINGS);
   });
 });
