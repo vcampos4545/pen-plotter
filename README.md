@@ -45,7 +45,7 @@ npm run build      # typecheck and production build into dist/
 - **Streets** draws roads, rivers and coastlines from OpenStreetMap for a box on the
   map. See [Street maps](#street-maps) below.
 - **Generate** makes math art: spirographs, harmonographs, strange attractors, flow
-  fields, two-colour noise waves and mazes. See [Generate](#generate) below.
+  fields, two-colour noise waves, grids of noise drawings and mazes. See [Generate](#generate) below.
 - **Text** draws lettering in single-stroke or outline fonts, filled, bent and
   shadowed. See [Text](#text) below.
 - **Send to Plotter** runs flatten → simplify → optimize → G-code → stream. It is
@@ -286,11 +286,11 @@ request, and load only when **Streets** is first opened.
 ### Generate
 
 1. Press **Generate** and pick a **Style**. The preview shows the lines in blue on the
-   sheet (Noise waves in its own colours), with the same line count, distance,
+   sheet (Noise waves, also in a Noise grid, in their own colours), with the same line count, distance,
    draw-time estimate and warnings as Photo.
 2. Tune it. **Size** is the share of the drawable area to use; every style is fitted
    inside the margin, centred, and curves keep their proportions. **Randomize** gives
-   flow fields, noise waves and mazes a new seed and the other styles new parameters.
+   flow fields, noise waves, noise grids and mazes a new seed and the other styles new parameters.
    The same seed and settings always give the same drawing.
    - **Spirograph**: a wheel rolling inside (or, with *Roll outside the ring*, around)
      a fixed ring. *Ring teeth* and *Wheel teeth* are whole numbers, so the curve
@@ -351,6 +351,19 @@ request, and load only when **Streets** is first opened.
      colour; plot it as in [Multi-colour drawings](#multi-colour-drawings).
 
      ![The Generate dialog with Noise waves: close blue and red rows whose relief forms topographic contours](docs/images/noise-waves.png)
+   - **Noise grid**: *Columns* × *Rows* small Perlin noise drawings that fill the
+     drawable area, with *Gap* mm between neighbours. Every cell has the same style and
+     settings but its own seed, worked out from the one *Seed* and the cell's place, so
+     a grid can be made again and **Randomize** changes every cell. *Cell borders*
+     outlines the cells.
+     - *Noise graph* (the default) stacks lines lifted by the noise and hides what is
+       behind, using the Ridgelines code. *Lines per cell* and *Height* (in line gaps)
+       set how dense and how tall it is.
+     - *Noise waves* and *Flow field* are the styles above, drawn at cell size.
+     - Cells are plotted one at a time, along the top row of the grid, back along the
+       next and so on. The lines of a graph or waves cell go from its top down.
+
+     ![The Generate dialog with a 3 × 4 Noise grid of noise graphs](docs/images/noise-grid.png)
    - **Maze**: a perfect maze (recursive backtracker; exactly one route between any two
      cells) of as many *Corridor width* cells as fit. Walls are merged into straight
      runs and the runs chained end to end, so a 47 × 47 maze plots as about 400 lines.
@@ -362,7 +375,7 @@ Lines are generated in a Web Worker, so the dialog stays responsive. The setting
 remembered. The tested parts are `src/noise.ts` (seeded Perlin noise),
 `src/curves.ts` (spirograph and harmonograph), `src/attractor.ts` (Lorenz, the 2D maps,
 presets and random chaotic parameters), `src/flowfield.ts` (streamlines and
-separation), `src/noisewaves.ts` (the noise grid, the relief, the fine waves and both layers), `src/maze.ts` (generation, solving, wall merging) and `src/generate.ts`
+separation), `src/noisewaves.ts` (the noise grid, the relief, the fine waves and both layers), `src/noisegrid.ts` (cell layout, seeds and cell styles), `src/maze.ts` (generation, solving, wall merging) and `src/generate.ts`
 (options, fitting, the pipeline and Randomize). `src/generate-ui.ts` is the dialog
 wiring and loads only when **Generate** is first opened.
 
@@ -599,9 +612,10 @@ and unit tested. The pipeline is `buildJob` in `src/job.ts`.
 5. Greedy nearest neighbor from X0 Y0 picks each next stroke and its direction. Then a
    2-opt pass with stroke reversal improves the order until it converges or hits the
    time limit (default 1 s).
-   Strokes tagged as rows skip steps 4 and 5. **Noise waves**, **Ridgelines**, Photo's
+   Strokes tagged as rows skip steps 4 and 5. **Noise waves**, **Noise grid**, **Ridgelines**, Photo's
    wave rows with *One continuous line* off, and a horizontal Hatching layer are plotted
-   row by row from the top of the sheet down, after any other strokes. Only each row's
+   row by row from the top of the sheet down (a Noise grid cell by cell), after any
+   other strokes. Only each row's
    direction is chosen, for the least pen-up travel, which makes full rows run back and
    forth. A row cut into pieces is drawn piece by piece along the row. The tag is saved
    with the drawing and in SVG and JSON exports; drawings added before it existed have

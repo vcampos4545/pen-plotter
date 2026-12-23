@@ -42,7 +42,7 @@
           <button type="button" id="topo-btn" title="Contour lines or ridgelines from a box on the world map">⛰<span>Topo</span></button>
           <button type="button" id="photo-btn" title="Turn a photo into lines">◐<span>Photo</span></button>
           <button type="button" id="streets-btn" title="Roads, rivers and coastlines from OpenStreetMap">▦<span>Streets</span></button>
-          <button type="button" id="gen-btn" title="Spirographs, harmonographs, strange attractors, flow fields, noise waves and mazes">∿<span>Generate</span></button>
+          <button type="button" id="gen-btn" title="Spirographs, harmonographs, strange attractors, flow fields, noise waves, noise grids and mazes">∿<span>Generate</span></button>
           <button type="button" id="text-btn" title="Lettering in single-stroke or outline fonts, filled, bent and shadowed">Aa<span>Text</span></button>
         </div>
       </nav>
@@ -407,6 +407,7 @@
               <optgroup label="Fields">
                 <option value="flow">Flow field</option>
                 <option value="noisewaves">Noise waves (two colours)</option>
+                <option value="noisegrid">Noise grid</option>
                 <option value="maze">Maze</option>
               </optgroup>
             </select>
@@ -535,6 +536,61 @@
               <input type="color" id="gen-n-ridgec" name="noisewaves.ridgesColor" />
               <label for="gen-n-shift" title="How far the ridges layer's contours sit from the inverted layer's, in bands. 0 lays them on top, 0.5 halfway between">Ridges shift (0–1)</label>
               <input type="number" id="gen-n-shift" name="noisewaves.ridgeShift" min="0" max="1" step="0.05" />
+            </fieldset>
+            <fieldset class="gen-style" data-style="noisegrid" hidden>
+              <h3>Noise grid</h3>
+              <label for="gen-g-cols">Columns</label>
+              <input type="number" id="gen-g-cols" name="noisegrid.cols" min="1" max="20" step="1" />
+              <label for="gen-g-rows">Rows</label>
+              <input type="number" id="gen-g-rows" name="noisegrid.rows" min="1" max="20" step="1" />
+              <label for="gen-g-gap" title="Space between neighbouring cells, across and down">Gap (mm)</label>
+              <input type="number" id="gen-g-gap" name="noisegrid.gap" min="0" max="200" step="1" />
+              <label for="gen-g-cell" title="Every cell uses this style and these settings, with its own seed">Cell style</label>
+              <select id="gen-g-cell" name="noisegrid.cell">
+                <option value="graph">Noise graph</option>
+                <option value="waves">Noise waves (two colours)</option>
+                <option value="flow">Flow field</option>
+              </select>
+              <label for="gen-g-border" title="Outline every cell">Cell borders</label>
+              <input type="checkbox" id="gen-g-border" name="noisegrid.border" />
+              <label for="gen-g-seed" title="Every cell gets its own seed from this one. Randomize picks a new one">Seed</label>
+              <input type="number" id="gen-g-seed" name="noisegrid.seed" min="0" max="999999" step="1" />
+              <label for="gen-g-scale" title="Size of the hills, hollows or swirls in the noise">Noise size (mm)</label>
+              <input type="number" id="gen-g-scale" name="noisegrid.scale" min="2" max="2000" step="5" />
+              <fieldset class="gen-cell" data-cell="graph waves">
+                <label for="gen-g-octaves" title="Layers of finer noise on top. 1 is smooth">Detail (octaves)</label>
+                <input type="number" id="gen-g-octaves" name="noisegrid.octaves" min="1" max="4" step="1" />
+              </fieldset>
+              <fieldset class="gen-cell" data-cell="graph">
+                <label for="gen-g-lines">Lines per cell</label>
+                <input type="number" id="gen-g-lines" name="noisegrid.lines" min="2" max="300" step="5" />
+                <label for="gen-g-height" title="How far the highest noise lifts a line, in gaps between lines">Height (× line gap)</label>
+                <input type="number" id="gen-g-height" name="noisegrid.height" min="0" max="100" step="1" />
+              </fieldset>
+              <fieldset class="gen-cell" data-cell="waves">
+                <label for="gen-g-wrows" title="Rows in each layer of a cell">Rows per cell</label>
+                <input type="number" id="gen-g-wrows" name="noisegrid.waveRows" min="2" max="500" step="10" />
+                <label for="gen-g-amp" title="Tallest lift of a row by the noise, in gaps between rows">Relief (× row gap)</label>
+                <input type="number" id="gen-g-amp" name="noisegrid.amplitude" min="0" max="20" step="0.1" />
+                <label for="gen-g-contours" title="Contour bands across the noise range">Contours</label>
+                <input type="number" id="gen-g-contours" name="noisegrid.contours" min="0" max="40" step="0.5" />
+                <label for="gen-g-ripple" title="Tallest fine wave on each row, in gaps between rows">Fine waves (× row gap)</label>
+                <input type="number" id="gen-g-ripple" name="noisegrid.ripple" min="0" max="5" step="0.05" />
+                <label for="gen-g-inv" title="Strongest where the noise is low. Plot it first">Inverted layer</label>
+                <input type="checkbox" id="gen-g-inv" name="noisegrid.inverted" />
+                <label for="gen-g-invc">Inverted layer colour</label>
+                <input type="color" id="gen-g-invc" name="noisegrid.invertedColor" />
+                <label for="gen-g-ridge" title="Strongest where the noise is high">Ridges layer</label>
+                <input type="checkbox" id="gen-g-ridge" name="noisegrid.ridges" />
+                <label for="gen-g-ridgec">Ridges layer colour</label>
+                <input type="color" id="gen-g-ridgec" name="noisegrid.ridgesColor" />
+              </fieldset>
+              <fieldset class="gen-cell" data-cell="flow">
+                <label for="gen-g-curl" title="How far the lines turn. 0 is straight, higher makes eddies">Curl</label>
+                <input type="number" id="gen-g-curl" name="noisegrid.curl" min="0" max="10" step="0.1" />
+                <label for="gen-g-spacing" title="Gap between neighbouring lines">Line spacing (mm)</label>
+                <input type="number" id="gen-g-spacing" name="noisegrid.spacing" min="0.5" max="50" step="0.5" />
+              </fieldset>
             </fieldset>
             <fieldset class="gen-style" data-style="maze" hidden>
               <h3>Maze</h3>

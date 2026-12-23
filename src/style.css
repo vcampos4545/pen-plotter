@@ -637,13 +637,15 @@ progress {
 
 fieldset.photo-style,
 fieldset.topo-style,
-fieldset.gen-style {
+fieldset.gen-style,
+fieldset.gen-cell {
   display: contents;
 }
 
 fieldset.photo-style[hidden],
 fieldset.topo-style[hidden],
-fieldset.gen-style[hidden] {
+fieldset.gen-style[hidden],
+fieldset.gen-cell[hidden] {
   display: none;
 }
 
