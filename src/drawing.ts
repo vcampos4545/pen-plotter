@@ -1,5 +1,6 @@
-import type { Point } from './geometry';
+import type { Point, Polyline } from './geometry';
 import { normalizeColor } from './pens';
+import type { RowTag } from './planner';
 
 // The drawing document: a list of immutable strokes in paper mm (origin at the
 // top-left of the sheet, Y down), with snapshot undo/redo.
@@ -12,6 +13,8 @@ export interface Stroke {
   points: Point[];
   /** Pen colour, #rrggbb. Absent means the default (black) pen. */
   color?: string;
+  /** Set on strokes that must be plotted row by row; see RowTag. */
+  row?: RowTag;
 }
 
 const KINDS: StrokeKind[] = ['freehand', 'line', 'rect', 'ellipse'];
@@ -20,6 +23,24 @@ let idCounter = 0;
 export function newId(): string {
   idCounter = (idCounter + 1) % 1e6;
   return `${Date.now().toString(36)}${idCounter.toString(36)}`;
+}
+
+/**
+ * Generated lines as strokes. `colors` and `rowOf` run parallel to `lines`;
+ * lines with a row number are plotted in row order, as one group.
+ */
+export function strokesFromLines(lines: Polyline[], colors?: string[], rowOf?: Array<number | undefined>): Stroke[] {
+  const group = newId();
+  return lines.map((points, i) => {
+    const color = normalizeColor(colors?.[i]);
+    const index = rowOf?.[i];
+    return { id: newId(), kind: 'freehand', points, ...(color ? { color } : {}), ...(index !== undefined ? { row: { group, index } } : {}) };
+  });
+}
+
+/** A row tag read from a file, or undefined if it is missing or malformed. */
+function parseRow(group: unknown, index: unknown): RowTag | undefined {
+  return typeof group === 'string' && group !== '' && typeof index === 'number' && Number.isFinite(index) ? { group, index } : undefined;
 }
 
 export class Drawing {
@@ -114,8 +135,8 @@ export interface DrawingFile {
   /** Paper size the drawing was made on, mm. */
   width: number;
   height: number;
-  /** `color` is only written for strokes that have one; older files have none. */
-  strokes: Array<{ kind: StrokeKind; points: Array<[number, number]>; color?: string }>;
+  /** `color` and `row` are only written for strokes that have one; older files have none. */
+  strokes: Array<{ kind: StrokeKind; points: Array<[number, number]>; color?: string; row?: RowTag }>;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -130,6 +151,7 @@ export function toJSON(strokes: readonly Stroke[], width: number, height: number
       kind: s.kind,
       points: s.points.map((p) => [round3(p.x), round3(p.y)] as [number, number]),
       ...(s.color ? { color: s.color } : {}),
+      ...(s.row ? { row: s.row } : {}),
     })),
   };
 }
@@ -148,7 +170,8 @@ export function fromJSON(data: unknown): Stroke[] {
     }
     if (points.length === 0) continue;
     const color = normalizeColor(s.color);
-    out.push({ id: newId(), kind: KINDS.includes(s.kind as StrokeKind) ? (s.kind as StrokeKind) : 'freehand', points, ...(color ? { color } : {}) });
+    const row = parseRow(s.row?.group, s.row?.index);
+    out.push({ id: newId(), kind: KINDS.includes(s.kind as StrokeKind) ? (s.kind as StrokeKind) : 'freehand', points, ...(color ? { color } : {}), ...(row ? { row } : {}) });
   }
   return out;
 }
@@ -161,7 +184,8 @@ export function toSVG(strokes: readonly Stroke[], width: number, height: number,
     .map((s) => {
       const pts = s.points.map((p) => `${round3(p.x)},${round3(p.y)}`).join(' ');
       const color = s.color ? ` stroke="${s.color}"` : '';
-      return `  <polyline data-kind="${s.kind}"${color} points="${pts}"/>`;
+      const row = s.row ? ` data-row-group="${s.row.group}" data-row="${s.row.index}"` : '';
+      return `  <polyline data-kind="${s.kind}"${color}${row} points="${pts}"/>`;
     })
     .join('\n');
   return [
@@ -280,9 +304,9 @@ export function fromSVG(svg: string): Stroke[] {
   const map = (p: Point): Point => ({ x: (p.x - offX) * scaleX, y: (p.y - offY) * scaleY });
 
   const out: Stroke[] = [];
-  const push = (points: Point[], kind: StrokeKind, color: string | undefined) => {
+  const push = (points: Point[], kind: StrokeKind, color: string | undefined, row?: RowTag) => {
     const valid = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-    if (valid.length > 0) out.push({ id: newId(), kind, points: valid.map(map), ...(color ? { color } : {}) });
+    if (valid.length > 0) out.push({ id: newId(), kind, points: valid.map(map), ...(color ? { color } : {}), ...(row ? { row } : {}) });
   };
   const toPoints = (nums: number[]) => {
     const pts: Point[] = [];
@@ -300,7 +324,7 @@ export function fromSVG(svg: string): Stroke[] {
     if (name === 'polyline' || name === 'polygon') {
       const pts = toPoints(numbers(attr(tag, 'points') ?? ''));
       if (name === 'polygon' && pts.length > 1) pts.push({ ...pts[0] });
-      push(pts, kind, color);
+      push(pts, kind, color, parseRow(attr(tag, 'data-row-group'), Number(attr(tag, 'data-row') ?? NaN)));
     } else if (name === 'line') {
       const n = (k: string) => Number(attr(tag, k) ?? 0);
       push([{ x: n('x1'), y: n('y1') }, { x: n('x2'), y: n('y2') }], kind, color);

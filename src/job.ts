@@ -30,7 +30,11 @@ export function flattenStrokes(strokes: Stroke[], simplifyTolerance: number): Po
  * multi-colour drawing one pen at a time from the same origin.
  */
 export function buildJob(strokes: Stroke[], s: Settings, pen?: string): Job {
-  const machine = flattenStrokes(strokesForPen(strokes, pen), s.simplifyTolerance).map((pl) => pl.map((p) => toMachine(p, s)));
+  // Flattened one by one so each polyline keeps its stroke's row.
+  const flat = strokesForPen(strokes, pen).flatMap((stroke) =>
+    flattenStrokes([stroke], s.simplifyTolerance).map((points) => ({ points, row: stroke.row })),
+  );
+  const machine = flat.map(({ points }) => points.map((p) => toMachine(p, s)));
   // The margin is the same on every side, so the drawable rect is identical in
   // paper and machine space.
   const area = drawableRect(s.paperWidth, s.paperHeight, s.margin);
@@ -39,6 +43,7 @@ export function buildJob(strokes: Stroke[], s: Settings, pen?: string): Job {
     origin: { x: 0, y: 0 },
     mergeTolerance: s.mergeTolerance,
     timeLimitMs: s.optimizeTimeMs,
+    rows: flat.map((f) => f.row),
   });
   const pointCount = plan.strokes.reduce((n, pl) => n + pl.length, 0);
   const gcode =

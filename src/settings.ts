@@ -52,14 +52,40 @@ export const DEFAULT_SETTINGS: Settings = {
   travelUseG1: false,
   penUpZ: 5,
   penDownZ: 0,
-  penDwell: 0.15,
+  penDwell: 0.06,
   simplifyTolerance: 0.2,
   mergeTolerance: 0.1,
   optimizeTimeMs: 1000,
-  maxInFlight: 4,
+  maxInFlight: 16,
 };
 
 const STORAGE_KEY = 'penplotter.settings.v1';
+
+/** Version of the saved settings, stored next to them. Saves from before versions count as 1. */
+const SETTINGS_VERSION = 2;
+
+/**
+ * Defaults that changed, by the version that changed them. Every setting is
+ * saved, so an old default is indistinguishable from a choice until it is
+ * migrated: a value equal to the old default moves to the current one, once.
+ * Any other value was chosen by the user and stays.
+ */
+const CHANGED_DEFAULTS: Array<{ version: number; old: Partial<Settings> }> = [
+  { version: 2, old: { maxInFlight: 4, penDwell: 0.15 } },
+];
+
+/** Bring saved settings of an older version up to date. */
+export function migrateSettings(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const out = { ...raw } as Record<string, unknown>;
+  const saved = typeof out.version === 'number' ? out.version : 1;
+  for (const { version, old } of CHANGED_DEFAULTS) {
+    if (saved >= version) continue;
+    // A missing value falls back to the current default in sanitizeSettings.
+    for (const [key, value] of Object.entries(old)) if (out[key] === value) delete out[key];
+  }
+  return out;
+}
 
 type NumericKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
 
@@ -106,14 +132,14 @@ export function sanitizeSettings(raw: unknown): Settings {
 export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): Settings {
   try {
     const raw = storage?.getItem(STORAGE_KEY);
-    return sanitizeSettings(raw ? JSON.parse(raw) : {});
+    return sanitizeSettings(migrateSettings(raw ? JSON.parse(raw) : {}));
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
 export function saveSettings(settings: Settings, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
-  storage?.setItem(STORAGE_KEY, JSON.stringify(settings));
+  storage?.setItem(STORAGE_KEY, JSON.stringify({ ...settings, version: SETTINGS_VERSION }));
 }
 
 /** ws:// URL for the FluidNC WebSocket. Bracket bare IPv6 addresses. */

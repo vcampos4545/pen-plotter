@@ -467,9 +467,13 @@ Settings are saved in localStorage. Changing host, port or path reconnects.
 
 Other settings: paper width/height and margin (default 400 × 400 mm, 10 mm margin),
 which paper corner is machine X0 Y0 (default bottom-left), pen up/down Z (default Z5 / Z0),
-dwell after each pen move (default 0.15 s), draw and travel feeds, freehand
+dwell after each pen move (default 0.06 s), draw and travel feeds, freehand
 simplification tolerance (default 0.2 mm), endpoint-join tolerance, the optimizer
-time limit, and how many lines may be in flight.
+time limit, and how many lines may be in flight (default 16).
+
+Every setting is saved, defaults included. When a default changes, saved settings still
+at the old default move to the new one the first time they load (`migrateSettings` in
+`src/settings.ts`); values you changed are kept.
 
 ## What FluidNC's WebSocket looks like
 
@@ -501,7 +505,7 @@ Checked against the FluidNC source (`FluidNC/src/WebUI/WebUIServer.cpp` and
 ## Streaming and stopping
 
 - Lines are streamed with ok-counting flow control. At most **Lines in flight**
-  (default 4) are unacknowledged. Each `ok` releases the next line. The job is never
+  (default 16, at most 32) are unacknowledged. Each `ok` releases the next line. The job is never
   sent as one message.
 - When every line is acknowledged the job is "finishing moves" until FluidNC reports Idle.
 - **Pause** sends `!` (feed hold) and stops sending. **Resume** sends `~`.
@@ -572,7 +576,8 @@ place where a short stall tips the queue over.
 3. Check `$WiFi/PsMode` is `None` (the v4.1.1 default). Modem sleep delays delivery.
 4. Improve the link: move the plotter or the access point, use a 2.4 GHz network with
    less traffic, or give the ESP32 an external antenna.
-5. Fewer frames while drawing: lower **Lines in flight** (fewer `ok`s outstanding), or
+5. Fewer frames while drawing: lower **Lines in flight** (fewer `ok`s outstanding; below
+   8, a stall cannot fill the queue with `ok`s alone), or
    send `$RI=1000` from the console after connecting to slow FluidNC's auto-reports on
    this socket from 200 ms to 1 s (it resets on every new connection).
 6. If it is a brownout: check the buck converter holds 5.0 V under load (servo moving,
@@ -594,6 +599,13 @@ and unit tested. The pipeline is `buildJob` in `src/job.ts`.
 5. Greedy nearest neighbor from X0 Y0 picks each next stroke and its direction. Then a
    2-opt pass with stroke reversal improves the order until it converges or hits the
    time limit (default 1 s).
+   Strokes tagged as rows skip steps 4 and 5. **Noise waves**, **Ridgelines**, Photo's
+   wave rows with *One continuous line* off, and a horizontal Hatching layer are plotted
+   row by row from the top of the sheet down, after any other strokes. Only each row's
+   direction is chosen, for the least pen-up travel, which makes full rows run back and
+   forth. A row cut into pieces is drawn piece by piece along the row. The tag is saved
+   with the drawing and in SVG and JSON exports; drawings added before it existed have
+   none, so generate them again to get the row order.
 6. G-code: `G21 G90`, pen up, then per stroke `G0` to the start, pen down,
    `G1 ... F<draw feed>`, pen up. It ends with `G0 X0 Y0`. Every pen change is a `G0 Z`
    move followed by `G4 P<dwell>`.

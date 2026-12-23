@@ -33,7 +33,7 @@ export interface TopoHost {
   machine(): Pick<Settings, 'drawFeed' | 'travelFeed' | 'penDwell'>;
   /** The current drawing, shown under the preview. */
   strokes(): Polyline[];
-  insert(lines: Polyline[]): void;
+  insert(lines: Polyline[], colors?: string[], rowOf?: Array<number | undefined>): void;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -388,7 +388,7 @@ function wire(): void {
   $('topo-insert').addEventListener('click', () => {
     const lines = current();
     if (!lines?.length) return;
-    host.insert(lines);
+    host.insert(lines, undefined, style === 'ridges' ? ridges?.rowOf : undefined);
     dialog.close();
   });
   $('topo-cancel').addEventListener('click', () => dialog.close());

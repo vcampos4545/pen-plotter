@@ -143,6 +143,8 @@ export function clipToSkyline(xs: ArrayLike<number>, ys: ArrayLike<number>, sky:
 
 export interface RidgeResult {
   lines: Polyline[];
+  /** Profile each line belongs to, 0 at the back (top of the sheet). Same length as `lines`. */
+  rowOf: number[];
   /** Rows drawn (some may be hidden entirely). */
   rows: number;
   /** Visible pieces dropped for being shorter than minLength. */
@@ -182,6 +184,7 @@ export function buildRidges(grid: ElevationGrid, ground: { width: number; height
   const sky = new Float64Array(nx).fill(Infinity);
   const ys = new Float64Array(nx);
   const pieces: Polyline[] = [];
+  const row = new Map<Polyline, number>();
   const gapMm = (layout.bottom - layout.top) / (rows - 1);
   // Front (south, bottom of the page) to back, so each row is clipped by the ones before it.
   for (let k = rows - 1; k >= 0; k--) {
@@ -190,10 +193,12 @@ export function buildRidges(grid: ElevationGrid, ground: { width: number; height
     for (let i = 0; i < nx; i++) ys[i] = base - (elev[i] - min) * mmPerMetre * fade[i];
     for (const p of clipToSkyline(xs, ys, sky)) {
       // Clamp guards against float error putting an edge point a hair outside the margin.
-      pieces.push(simplifyRDP(dedupe(p.map((q) => clampPoint(q, area))), opts.simplify));
+      const piece = simplifyRDP(dedupe(p.map((q) => clampPoint(q, area))), opts.simplify);
+      pieces.push(piece);
+      row.set(piece, k);
     }
   }
   const { kept, dropped } = filterFragments(pieces, opts.minLength);
   const horizontal = layout.width / ground.width;
-  return { lines: kept, rows, dropped, layout, min, max, exaggeration: horizontal > 0 ? mmPerMetre / horizontal : 0 };
+  return { lines: kept, rowOf: kept.map((l) => row.get(l)!), rows, dropped, layout, min, max, exaggeration: horizontal > 0 ? mmPerMetre / horizontal : 0 };
 }
